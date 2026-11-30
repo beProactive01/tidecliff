@@ -323,6 +323,7 @@ function surface( prop, lodFade ) {
 	let z = Lp.z; let y = Lp.y;
 	let t = D.z; let w = D.w; // fins: along / across the rays
 	let isBody = P == ${ PA( 'BODY' ) };
+	let shark = pat == ${ PT( 'blacktip' ) } || pat == ${ PT( 'nurseshark' ) };
 	let isFin = P > 0.5 && P < 7.5;
 	let bodyK = select( 0.0, 1.0, isBody );
 	let r0 = fishRow( pat, 0 ); let r1 = fishRow( pat, 1 ); let r2 = fishRow( pat, 2 ); let r3 = fishRow( pat, 3 );
@@ -449,6 +450,27 @@ function surface( prop, lodFade ) {
 		let er0 = length( vec2f( z - eye.x, y - eye.y ) ) / eye.z;
 		let ringA = smoothstep( 1.05, 1.2, er0 ) * ( 1.0 - smoothstep( 1.45, 1.65, er0 ) ) * bodyK;
 		c = mix( c, vec3f( 0.7, 0.52, 0.06 ), ringA * 0.85 );
+	} else if ( pat == ${ PT( 'clownfish' ) } && isBody ) {
+		let x = u + .015 * h * h;
+		let bands = min( abs(x-.21), min(abs(x-.49-.033*cos(h*3.0)), abs(x-.73)) );
+		c = mix( vec3f(.021,.018,.012), c, smoothstep(.045,.058,bands) );
+		c = mix( vec3f(.94,.92,.80), c, smoothstep(.030,.040,bands) );
+	} else if ( pat == ${ PT( 'butterflyfish' ) } && isBody ) {
+		let chevron = .5 + .5 * cos(u*102.0 + abs(h)*4.7);
+		c *= 1.0 - .28 * smoothstep(.78,.96,chevron);
+		let mask = fishBand(z - eye.x + .028*h, 0.0,.027,.008);
+		let spot = 1.0 - smoothstep(.030,.045,length(vec2f(z+.13,y-.09)));
+		c = mix(c,vec3f(.026,.023,.018),max(mask,spot));
+	} else if ( shark ) {
+		if (isBody) {
+			let slit = smoothstep(.68,.98,cos(u*345.0+h*.9)) * fishBand(u,.202,.042,.003) * fishBand(h,-.02,.25,.07);
+			c *= 1.0 - .53*slit;
+		} else if (isFin) {
+			transl = .035;
+			c = mix(finC, flank, .18);
+			let tip = smoothstep(.72,.92,t) * smoothstep(.075,.105,abs(y));
+			c = mix(c,vec3f(.017,.021,.023),select(0.0,tip,pat == ${ PT( 'blacktip' ) }));
+		}
 	} else if ( pat == ${ PT( 'barracuda' ) } ) {
 		// dark oblique bars on the upper flank, black blotches on the lower rear flank
 		let bars = smoothstep( 0.35, 0.8, sin( z * 58.0 + h * 1.5 + n1 ) ) * smoothstep( 0.2, 0.55, h ) * bodyK;
@@ -522,7 +544,7 @@ function surface( prop, lodFade ) {
 	// ---- gill cover edge and the preopercle (dark creases); gills show red on dead fish
 	let zE = fishOpercleEdge( eye.w, h );
 	let dOp = z - zE;
-	let onOp = fishOpercleMask( h ) * bodyK;
+	let onOp = fishOpercleMask( h ) * select(bodyK,0.0,shark);
 	let crease = ( 1.0 - smoothstep( 0.0015, 0.004, abs( dOp ) ) ) * onOp;
 	c *= 1.0 - crease * 0.45;
 	let pre = ( 1.0 - smoothstep( 0.001, 0.003, abs( dOp - 0.04 ) ) ) * onOp * smoothstep( 0.6, 0.2, h );

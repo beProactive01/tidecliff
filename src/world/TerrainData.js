@@ -1,4 +1,6 @@
+import {wearTrails} from '../expedition/Trails.js';
 import { Noise2D, smoothstep, clamp, lerp } from '../util/Noise.js';
+import { growArchipelago } from '../expedition/Archipelago.js';
 import { WORLD } from './WorldLayout.js';
 import { softRamp, erosionNoise, sampleGrid, upsample2, boxBlur } from './terrain/TerrainNoise.js';
 import { ridgeEnvelope, SEA_STACKS, PATHS, polylineDistance } from './terrain/IslandShape.js';
@@ -68,6 +70,8 @@ export class TerrainData {
 		this._F = { wx: 0, wz: 0, f170: 0, und: 0, deep: 0, E: 0, gx: 0, gz: 0 };
 		this._out = { h: 0, rock: 0, d: 0, bz: 0, carve: 0 };
 		this.generate();
+		growArchipelago(this);
+		wearTrails(this);
 		this.buildMinMax();
 
 	}
@@ -451,7 +455,7 @@ export class TerrainData {
 
 				// layered cliffs: steep rocky ground steps into ledges and risers (lava flows)
 				// (sea cliffs and headlands only; patchy so the bands never run for long)
-				const layered = smoothstep( 0.45, 0.9, slope ) * r0 * ( 1 - smoothstep( 60, 140, e ) ) * smoothstep( 1, 5, h ) *
+				const layered = smoothstep( 0.35, 0.85, slope ) * r0 * ( 1 - smoothstep( 60, 145, e ) ) * smoothstep( 2, 7, h ) *
 					smoothstep( - 0.1, 0.35, n3.noise( x / 53 + 4.1, z / 53 ) );
 				if ( layered > 0.02 ) {
 
@@ -461,7 +465,7 @@ export class TerrainData {
 					const t = ( h + warp ) / step;
 					const f = Math.floor( t ), fr = t - f;
 					const ledge = ( f + smoothstep( 0.25, 0.9, fr ) ) * step - warp;
-					add += ( ledge - h ) * 0.3 * layered;
+					add += ( ledge - h ) * 0.65 * layered;
 
 				}
 

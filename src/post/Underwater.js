@@ -1,5 +1,5 @@
 import { ShaderModule, UniformBlock } from '../engine/gpu/Shader.js';
-import { commonModule } from '../engine/render/wgsl/common.js';
+import { reefOptics } from '../ocean/ReefOptics.js';
 import { RenderTarget } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
 import { Matrix4, Vector3, Vector4 } from '../engine/math/index.js';
@@ -134,7 +134,7 @@ export class Underwater {
 		if ( this._module ) return this._module;
 		this._module = new ShaderModule( {
 			name: 'underwater',
-			deps: [ commonModule, this.query && this.query.module, this.caustics && this.caustics.module, flashModule ],
+			deps: [ reefOptics, this.query && this.query.module, this.caustics && this.caustics.module, flashModule ],
 			uniforms: this.uniforms,
 			uniformName: 'underwaterParams',
 			bindings: {
@@ -230,9 +230,10 @@ fn underwaterMedium( uv: vec2f ) -> f32 {
 	_shaftCode() {
 
 		const shafts = this.caustics && this.caustics.module ? /* wgsl */`
-		{
+		if ( frame.night < 0.5 && frame.sunDir.y > 0.015 ) {
 			let steps = 20;
-			let maxD = min( dist, 22.0 );
+			let surface = max( st.x - underwaterParams.camPos.y, 0.0 ) / max( dir.y, 1e-3 );
+			let maxD = min( min( dist, 26.0 ), select( 26.0, surface, dir.y > 0.0 ) );
 			let ds = maxD / f32( steps );
 			// interleaved gradient noise on the pixel grid, moved every frame (Jimenez 2014) so the
 			// temporal resolve integrates the steps instead of freezing a noise pattern on screen
@@ -244,11 +245,13 @@ fn underwaterMedium( uv: vec2f ) -> f32 {
 				let s = ( f32( i ) + jitter ) * ds;
 				let p = underwaterParams.camPos + dir * s;
 				let z = max( st.x - p.y, 0.01 );
-				let caus = causticsSampleShaft( p, z, 1.5, detK );
+				let caus = causticsSampleShaft( p, z, mix( 0.85, 1.9, smoothstep( 2.0, 22.0, s ) ), detK );
 				let Tl = exp( - sigT * ( s + z / mu ) );
-				shafts += ( caus - 1.0 ) * Tl * ds;
+				// Passing through separate shafts at oblique angles must not cancel the bright peaks.
+				shafts += max( caus - 1.06, vec3f( 0.0 ) ) * Tl * ds;
 			}
-			shafts = shafts * sunE * sigS * phase * underwaterParams.shafts * 2.5;
+			let daylight = smoothstep( 0.015, 0.20, frame.sunDir.y ) * ( 1.0 - frame.night );
+			shafts *= sunE * sigS * ( phase * 3.0 + 0.08 ) * underwaterParams.shafts * daylight;
 		}` : '';
 
 		return /* wgsl */`
@@ -263,8 +266,9 @@ fn fragment( in: FSIn ) -> vec4f {
 	let dist = max( min( length( ray * ( - vz ) ), 600.0 ) - underwaterParams.lensDistance * length( ray ), 0.0 );
 	let dir = underwaterWorldDir( uv );
 	let st = waterQueryCameraState();
-	let sigS = frame.waterScattering;
-	let sigT = frame.waterAbsorption + sigS;
+	let depth = reefRayDepth(st.x-underwaterParams.camPos.y,dir.y,min(dist,22.0));
+	let sigS = reefScattering(depth);
+	let sigT = reefAbsorption(depth) + sigS;
 
 	let Ls = - refract( - frame.sunDir, vec3f( 0.0, 1.0, 0.0 ), 1.0 / UW_IOR ); // toward the sun, underwater
 	let mu = max( Ls.y, 0.15 );
@@ -326,6 +330,30 @@ fn _uwLit( m: f32, sigT: vec3f, zc: f32, dirY: f32, dist: f32 ) -> vec3f {
 }
 
 // pixel: fragment coordinate of the composite (screenCoordinate)
+// Opposing view-space horizon angles cancel on a plane. A nearby positive pair
+// means the point sits in a crease. Falloff rejects foreground silhouettes and
+// screen edges. Only the local surface radiance is occluded, never the water fog.
+fn reefHorizon(uv: vec2f, pos: vec3f, eye: vec3f, radius: f32) -> f32 {
+	if(any(uv<=vec2f(0.0)) || any(uv>=vec2f(1.0))) { return 0.0; }
+	let q = underwaterViewRay(uv) * (-underwaterViewZ(_uwDepthAt(uv)));
+	let delta = q-pos;
+	let distance = length(delta);
+	return dot(delta,eye) / max(distance,.002) * (1.0-smoothstep(radius,2.8*radius,distance));
+}
+fn reefContact(uv: vec2f, pos: vec3f) -> f32 {
+	let radius=.34;
+	let footprint=min(vec2f(.055), radius*.5*underwaterParams.proj.xy / max(-pos.z,.25));
+	let eye=normalize(-pos);
+	let dirs=array<vec2f,3>(vec2f(1.,0.),vec2f(.5,.866),vec2f(-.5,.866));
+	var occlusion=0.;
+	for(var k=0u;k<3u;k++){
+		let offset=dirs[k]*footprint;
+		let horizons=reefHorizon(uv+offset,pos,eye,radius)+reefHorizon(uv-offset,pos,eye,radius);
+		occlusion+=max(0.,horizons-.11);
+	}
+	return 1.0-min(.30,occlusion*.15)*(1.0-smoothstep(8.,16.,-pos.z));
+}
+
 fn underwaterComposite( uv: vec2f, pixel: vec2f ) -> vec4f {
 	let mSize = vec2i( textureDimensions( underwaterMediumTex ) );
 	let pc = clamp( vec2i( uv * vec2f( mSize ) ), vec2i( 0 ), mSize - 1 );
@@ -372,8 +400,9 @@ fn underwaterComposite( uv: vec2f, pixel: vec2f ) -> vec4f {
 
 		let st = waterQueryCameraState();
 		let zc = max( st.x - underwaterParams.camPos.y, 0.0 ); // camera depth below the surface
-		let sigA = frame.waterAbsorption;
-		let sigS = frame.waterScattering;
+		let depth = reefRayDepth(zc,dir.y,min(dist,24.0));
+		let sigA = reefAbsorption(depth);
+		let sigS = reefScattering(depth);
 		let sigT = sigA + sigS;
 
 		let Ls = - refract( - frame.sunDir, vec3f( 0.0, 1.0, 0.0 ), 1.0 / UW_IOR ); // toward the sun, underwater
@@ -418,7 +447,11 @@ fn underwaterComposite( uv: vec2f, pixel: vec2f ) -> vec4f {
 		}
 
 		let T = exp( - sigT * dist );
-		result = base * T + inSun + inAmb + extra;
+		var contact=1.0;
+		if(dist<16.0 && zc-dir.y*dist>.38 && d>1e-7) {
+			contact=reefContact(uv,ray*(-vz));
+		}
+		result = base * contact * T + inSun + inAmb + extra;
 	}
 
 	// meniscus contact line and bright rim

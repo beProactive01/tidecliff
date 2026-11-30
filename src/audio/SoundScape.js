@@ -677,6 +677,30 @@ export class SoundScape {
 
 	}
 
+	// Two short pitched notes for the expedition's listening point. Route them
+	// through the same spatial mix, listener and volume settings as the wildlife.
+	frogCall( x, y, z ) {
+
+		if ( ! this.enabled || ! this.ctx || ! this._panner ) return;
+		const c = this.ctx, pan = this._panner( this.above, 2.2, 1 );
+		this._pos( pan, x, y, z );
+		for ( const [ delay, from, to, duration ] of [ [ .05, 1010, 1130, .086 ], [ .23, 1730, 2320, .14 ] ] ) {
+
+			const voice = c.createOscillator(), gain = c.createGain(), at = c.currentTime + delay;
+			voice.type = 'sine';
+			voice.frequency.setValueAtTime( from, at );
+			voice.frequency.exponentialRampToValueAtTime( to, at + duration );
+			gain.gain.setValueAtTime( .0001, at );
+			gain.gain.exponentialRampToValueAtTime( .13, at + .012 );
+			gain.gain.exponentialRampToValueAtTime( .0001, at + duration );
+			voice.connect( gain ); gain.connect( pan );
+			voice.onended = () => { voice.disconnect(); gain.disconnect(); if ( delay > .2 ) pan.disconnect(); };
+			voice.start( at ); voice.stop( at + duration + .01 );
+
+		}
+
+	}
+
 	// a one-shot placed in the world: HRTF panner at (x, y, z) + air absorption with distance
 	_shotAt( bank, cat, x, y, z, targetLufs, rate, at, ref, rolloff = 1, pick = - 1 ) {
 

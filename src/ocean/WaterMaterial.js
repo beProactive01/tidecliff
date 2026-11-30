@@ -1,4 +1,4 @@
-import { Material, ShaderModule, G } from '../engine/webgpu.js';
+import { Material, ShaderModule, G, GPU } from '../engine/webgpu.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { whaleWaterModule } from './WhaleWater.js';
 import { REFRACTION_GUARD } from './RefractionPass.js';
@@ -53,7 +53,7 @@ export const viewPositionFromViewZ = ( uv, viewZ ) => `viewPositionFromViewZ( ${
 // shader: previous world position = current, staticVelocity), r.mask = ( seenFromBelow, 1, 0, 1 ).
 export class WaterMaterial extends Material {
 
-	constructor( { surface, sky, sceneCopy, sceneDepthHalf = null, refraction = null, reflection = null, hullMask = null, hullMaskActive = null } ) {
+	constructor( { surface, sky, environment = null, sceneCopy, sceneDepthHalf = null, refraction = null, reflection = null, hullMask = null, hullMaskActive = null } ) {
 
 		super( {
 			name: 'water',
@@ -86,6 +86,8 @@ export class WaterMaterial extends Material {
 		// (`surface` is the Material's surface snippet here: the WaterSurface is `waterSurface`)
 		this.waterSurface = surface;
 		this.sky = sky;
+		this.environment = environment;
+		this.compact = GPU.limits.maxSampledTexturesPerShaderStage < 24;
 		this.reflection = reflection;
 		this.clouds = null; // set by the app before the first frame
 		this.cheap = false;
@@ -165,8 +167,13 @@ export class WaterMaterial extends Material {
 		this.bindings.waterSceneColor = { texture: this.sceneColorTexture };
 		this.bindings.waterSceneDepth = { texture: this.sceneDepthTexture, sampleType: 'unfilterable-float' };
 		if ( this.sceneDepthHalfTexture ) this.bindings.waterSceneDepthHalf = { texture: this.sceneDepthHalfTexture };
-		this.setDefine( 'WATER_DEPTH_HALF', this.sceneDepthHalfTexture ? 1 : 0 );
-		const REFR = !! this.refraction;
+		this.setDefine( 'WATER_DEPTH_HALF', this.sceneDepthHalfTexture && ! this.compact ? 1 : 0 );
+		const REFR = !! this.refraction && ! this.compact;
+		// The environment cube already contains the atmospheric sky and moving clouds.
+		// A single sample leaves room for hull masking and the native FFT/foam maps.
+		if ( this.compact && this.environment ) this.bindings.waterSkyCube = {
+			texture: () => this.environment.targets[ this.environment.front ], viewDimension: 'cube',
+		};
 		if ( REFR ) {
 
 			this.bindings.waterRefrColor = { texture: this.refraction.texture };
@@ -203,10 +210,13 @@ export class WaterMaterial extends Material {
 		const S = this.waterSurface;
 		// the ShoreWaves module always provides shoreCrestPath / shoreSurfMedium (WGSL; the TSL-era
 		// guards on JS methods of the same names were always false in the port)
-		const hasCrest = SH;
-		const hasMedium = SH;
+		const hasCrest = SH && ! this.compact;
+		const hasMedium = SH && ! this.compact;
 		// the ShoreWaves module always provides shoreSwashEdge / shoreSwashClip (WGSL)
-		const hasClip = T && SH;
+		const hasClip = T && SH && ! this.compact;
+		const skyReflection = dir => this.compact && this.environment
+			? `textureSampleLevel( waterSkyCube, smpLinearClamp, ${ dir }, 0.0 ).rgb`
+			: `skyReflectionRadiance( ${ dir } )`;
 		const camWaterH = this.cameraWaterHeightNode ? String( this.cameraWaterHeightNode ) : 'frame.cameraWaterHeight';
 
 		return /* wgsl */`
@@ -238,7 +248,7 @@ export class WaterMaterial extends Material {
 	// (5-tap PCF: the waves break up any penumbra detail the contact-hardening filter would add)
 	var sunLight = frame.sunColor * sunShadowPCF( pos, vec3f( 0.0, 1.0, 0.0 ), in.pixel );
 ${ CL ? '	sunLight *= cloudsShadow( pos.xz );' : '' }
-${ T ? '	sunLight *= terrainSunShadowAt( pos );' : '' }
+${ T && ! this.compact ? '	sunLight *= terrainSunShadowAt( pos );' : '' }
 
 	// water film thickness at this pixel and the distance to the swash front (ShoreWaves.swashEdge):
 	// the sheet ends exactly on its analytic leading edge, not on the mesh triangles
@@ -299,6 +309,9 @@ ${ SH ? '	let folded = surf.jacobian < 0.1 || normalize( in.vs.vShoreN ).y < 0.3
 	// so pick the side from the camera and bend facets that face away to grazing instead of
 	// flipping them (a flipped normal turns a fold into a white sky-mirror patch).
 	let Nup = normalize( mix( surf.normal, vec3f( 0.0, 1.0, 0.0 ), whaleW.y * 0.75 ) );
+	let normalX = dpdx( Nup );
+	let normalY = dpdy( Nup );
+	let pixelSlope = min( 0.014, ( dot( normalX, normalX ) + dot( normalY, normalY ) ) * 0.035 );
 	let Nside = select( Nup, - Nup, viewFromBelow );
 	let Nview = normalize( Nside + V * max( - dot( Nside, V ) + 0.03, 0.0 ) );
 
@@ -324,7 +337,7 @@ ${ SH ? '	let folded = surf.jacobian < 0.1 || normalize( in.vs.vShoreN ).y < 0.3
 		// near the leading edge the surface bends down to meet the sand like a rounded bead
 		// (meniscus), tilting the normal toward dry land
 		let edgeW = max( ( 1.0 - smoothstep( 0.0, 0.006, thickness ) ) * uprush, lipW );
-		let nr = ${ T ? 'terrainNormalRock( pos.xz )' : 'vec4f( 0.0 )' };
+		let nr = ${ T && ! this.compact ? 'terrainNormalRock( pos.xz )' : 'vec4f( 0.0 )' };
 		let uphill = normalize( - vec2f( nr.x, nr.y ) + vec2f( 1e-5, 0.0 ) );
 		let N = normalize( Nview + vec3f( uphill.x, 0.0, uphill.y ) * ( edgeW * edgeW * 0.7 ) );
 		let NdV = max( dot( N, V ), 1e-4 );
@@ -340,7 +353,7 @@ ${ SH ? '	let folded = surf.jacobian < 0.1 || normalize( in.vs.vShoreN ).y < 0.3
 		let horizonOcc = max( smoothstep( -0.12, 0.08, Rraw.y ), smoothstep( 0.25, 0.06, thickness ) );
 		// (unused where both its weights are 0: horizonOcc here, the rim at the swash front below)
 		var skyRefl = vec3f( 0.0 );
-		if ( horizonOcc > 0.0 || frontD < 0.1 ) { skyRefl = skyReflectionRadiance( R ); }
+		if ( horizonOcc > 0.0 || frontD < 0.1 ) { skyRefl = ${ skyReflection( 'R' ) }; }
 		var reflCol = mix( frame.horizonColor * 0.35, skyRefl, horizonOcc );
 
 		// objects (pier, boat, hills, village) reflected from the screen; only rays close to the
@@ -369,7 +382,9 @@ ${ REFL ? `
 		let NdH = max( dot( N, H ), 0.0 );
 		let VdH = max( dot( V, H ), 0.0 );
 		let Fs = fresnelDielectric( VdH, ${ IOR } );
-		let spec = _waterDGGX( NdH, alpha2 ) * _waterVSmithGGX( NdL, NdV, alpha2 ) * Fs * NdL;
+		let solarSlope = 0.00465 / max( VdH * 2.0, 0.45 );
+		let glintAlpha2 = alpha2 + pixelSlope + solarSlope * solarSlope;
+		let spec = _waterDGGX( NdH, glintAlpha2 ) * _waterVSmithGGX( NdL, NdV, glintAlpha2 ) * Fs * NdL;
 		// physically the glint is ~1e5x brighter than the sky; clamp to stay inside fp16 range
 		let sunSpec = sunLight * min( spec, 400.0 );
 
@@ -468,7 +483,7 @@ ${ T ? `		let L0 = max( pos.y - groundH, 0.0 ) / tDown;
 			}
 		}
 		// (a branch: select() would evaluate the sky for every pixel)
-		if ( thruCrest ) { sceneCol = skyReflectionRadiance( normalize( vec3f( Tv.x, max( abs( Tv.y ), 0.03 ), Tv.z ) ) ); }
+		if ( thruCrest ) { sceneCol = ${ skyReflection( 'normalize( vec3f( Tv.x, max( abs( Tv.y ), 0.03 ), Tv.z ) )' ) }; }
 
 		// objects in front of the sea floor (pylons, rocks, reef) shorten the path
 		let qView = viewPositionFromViewZ( uvF, - viewDepth( dR ) );
@@ -484,13 +499,18 @@ ${ T ? `		let L0 = max( pos.y - groundH, 0.0 ) / tDown;
 		let aer = surf.aeration;
 		// sand stirred up where the bores have just passed (the foam they left marks that water):
 		// clouds of sediment, not a uniform tint
+		// Clear tropical water over the shelf transmits more of the illuminated
+		// seabed. Fade with vertical depth to retain the offshore ocean spectrum.
+		let shelf = 1.0 - smoothstep( 1.5, 13.0, max( vDepth, 0.0 ) );
+		let clearAbsorption = frame.waterAbsorption * mix( vec3f( 1.0 ), vec3f( 0.80, 0.44, 0.56 ), shelf );
+		let shelfScattering = frame.waterScattering + shelf * vec3f( 0.005, 0.043, 0.042 );
 		let sandK = ${ SIM ? 'sat( simState.x * 2.5 ) * 1.8 + 0.45' : '1.0' };
 ${ hasMedium ? `		// surf zone: sand and bubbles stirred up by the breakers (see ShoreWaves.surfMedium)
 		let surfMed = shoreSurfMedium( pos.xz, vDepth );
-		let sigA = frame.waterAbsorption + surfMed.absorb * sandK;
+		let sigA = clearAbsorption + surfMed.absorb * sandK;
 		// (bubble plumes are shallow and patchy: a moderate scatterer, milky turquoise rather than a glow)
-		let sigS = frame.waterScattering + surfMed.scatter * sandK + aer * 1.6;` : `		let sigA = frame.waterAbsorption;
-		let sigS = frame.waterScattering + aer * 1.6;` }
+		let sigS = shelfScattering + surfMed.scatter * sandK + aer * 1.6;` : `		let sigA = clearAbsorption;
+		let sigS = shelfScattering + aer * 1.6;` }
 		let sigT = sigA + sigS;
 
 		// refracted sun direction
@@ -524,7 +544,9 @@ ${ hasMedium ? `		// surf zone: sand and bubbles stirred up by the breakers (see
 		let sss = sunLight * sssCol * back * crest * mat.sss * smoothstep( 0.0, 0.25, L.y );
 
 		// the bead of the meniscus shades the sand right under it
-		let transmitted = sceneCol * Tview * ( 1.0 - 0.3 * lipW ) + inSun + inAmb + sss;
+		let shoalLight = (frame.skyIrradiance * .35 + sunLight * max(L.y, 0.0) * .42)
+			* vec3f( 0.014, 0.186, 0.164 ) * shelf * ( 1.0 - exp( -pathLen * 0.32 ) );
+		let transmitted = sceneCol * Tview * ( 1.0 - 0.3 * lipW ) + inSun + inAmb + sss + shoalLight;
 
 		// ---- foam
 		// foam: bright diffuse scatterer (albedo ~0.85), wrapped sun + sky irradiance (skyIrradiance = E/PI)
@@ -558,7 +580,7 @@ ${ SF ? '		let foamLit = surfFoamLight( surf.foamInfo, N, L, V, sunLight, pos );
 		let Td = normalize( select( vec3f( 0.0, 1.0, 0.0 ), Tt, tValid ) );
 		// sky through Snell's window; the sun disk is bounded so grazing refractions of it far
 		// away cannot bloom through the fog
-		let skyT = min( skyRadianceWithClouds( Td, true ), vec3f( 60.0 ) );
+		let skyT = min( ${ this.compact && this.environment ? skyReflection( 'Td' ) : 'skyRadianceWithClouds( Td, true )' }, vec3f( 60.0 ) );
 
 		// total internal reflection mirrors the lit water body below: the radiance of an
 		// infinitely long view ray through the medium in the reflected direction

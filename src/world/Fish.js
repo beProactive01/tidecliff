@@ -1,3 +1,5 @@
+import {OpenSea} from '../expedition/OpenSea.js';
+import {coastalProfiles,populateCoasts} from '../expedition/ReefLife.js';
 import * as THREE from '../engine/index.js';
 import { mulberry32 } from '../util/Noise.js';
 import { ReefBatch } from './reef/ReefBatch.js';
@@ -82,6 +84,7 @@ const BEHAVIOUR = {
 	remora: { model: 'mullet', length: [ 0.35, 0.55 ], mode: 'remora', cruise: 0.5, max: 3, burst: 3, accel: 3, flee: 0, amp: 0.03, freq: [ 0.8, 0.3 ], ceiling: 5, minDepth: 0, band: [ 0, 1e9 ] },
 	pierSergeant: { model: 'sergeant', length: [ 0.12, 0.17 ], mode: 'pile', cruise: 0.6, max: 2, burst: 6, accel: 4, wAli: 0.6, wCoh: 0.6, flee: 3.2, depth: [ 0.3, 0.9 ], homeRadius: 1.2, amp: 0.09, freq: [ 2, 0.9 ], band: [ 2, 6 ] },
 };
+coastalProfiles(SPECIES,BEHAVIOUR);
 for ( const k in BEHAVIOUR ) BEHAVIOUR[ k ] = { name: k, ...base, ...BEHAVIOUR[ k ] };
 
 // models per level of detail (0 nearest .. 3)
@@ -175,6 +178,7 @@ export class FishSchools {
 		this.groups = [];
 		this.n = 0;
 		this.layout( bay );
+		if(bay){populateCoasts(this);this.openSea=new OpenSea(this,BEHAVIOUR);}
 
 		// ---- models
 		const models = [ ...new Set( this.groups.map( ( g ) => g.sp.model ) ) ];
@@ -202,7 +206,7 @@ export class FishSchools {
 		this.prev = new Float32Array( n * 3 ); // positions in the previous frame (motion vectors)
 		this.tmpA = new Float32Array( n * 9 ); // boids accumulators: separation, alignment, cohesion
 		this.tmpC = new Uint16Array( n ); // neighbour counts
-		for ( const g of this.groups ) this.initGroup( g );
+		for ( const g of this.groups ) if(!g.ocean)this.initGroup( g );
 
 		this.batch = new ReefBatch( 'Fish', kinds, { maxInstances: n, dynamic: true, fade: true } );
 		this.material = createSwimMaterial( this.batch );
@@ -229,6 +233,8 @@ export class FishSchools {
 		this._frame = 0;
 		this._cullFrame = - 1;
 		this.dt = 1 / 60;
+		this.activeGroups = [];
+		this.candidates = [];
 		this.warmUp();
 
 	}
@@ -240,6 +246,8 @@ export class FishSchools {
 	}
 
 	// ------------------------------------------------------------------ layout
+
+ populationKey(i){return this.openSea?this.openSea.key(i):'fish-'+i;}
 
 	depthAt( x, z ) {
 
@@ -462,7 +470,7 @@ export class FishSchools {
 		const sp = g.sp, rng = g.rng;
 		const dir = rng() * TAU;
 		g.heading.set( Math.cos( dir ), 0, Math.sin( dir ) );
-		const spread = sp.mode === 'school' || sp.mode === 'fry' || sp.mode === 'jumper' ? 1.5 : sp.mode === 'bait' ? 3 : [ 'solo', 'lurk', 'glide', 'turtle', 'cruise' ].includes( sp.mode ) ? 0 : 1.2;
+		const spread = g.ocean ? 4.8 : sp.mode === 'school' || sp.mode === 'fry' || sp.mode === 'jumper' ? 1.5 : sp.mode === 'bait' ? 3 : [ 'solo', 'lurk', 'glide', 'turtle', 'cruise' ].includes( sp.mode ) ? 0 : 1.2;
 		g.home.y = this.depthFor( sp, g.home.x, g.home.z, 0.5 );
 		g.goal.copy( g.home );
 		g.center.copy( g.home );
@@ -597,11 +605,14 @@ export class FishSchools {
 	warmUp() {
 
 		const save = [ this.pos.slice(), this.vel.slice(), this.head.slice(), this.panic.slice(), this.jump.slice() ];
-		const goals = this.groups.map( ( g ) => [ g.goal.clone(), g.timer, g.alarm, g.ball, g.rest, g.breath, g.jumpTimer ] );
+		const sampled=new Map();
+  for(const g of this.groups)if(!g.ocean&&!sampled.has(g.sp.name))sampled.set(g.sp.name,g);
+  const groups=[...sampled.values()];
+  const goals = groups.map( ( g ) => [ g.goal.clone(), g.timer, g.alarm, g.ball, g.rest, g.breath, g.jumpTimer ] );
 		const probe = new THREE.Vector3();
 		for ( let k = 0; k < 40; k ++ ) {
 
-			for ( const g of this.groups ) {
+			for ( const g of groups ) {
 
 				probe.copy( g.center );
 				probe.x += 1.5;
@@ -617,7 +628,7 @@ export class FishSchools {
 		this.head.set( save[ 2 ] );
 		this.panic.set( save[ 3 ] );
 		this.jump.set( save[ 4 ] );
-		this.groups.forEach( ( g, i ) => {
+		groups.forEach( ( g, i ) => {
 
 			const s = goals[ i ];
 			g.goal.copy( s[ 0 ] );
@@ -630,10 +641,40 @@ export class FishSchools {
 
 	// ------------------------------------------------------------------ simulation
 
+	// Frozen groups cannot enter range by themselves. Cache every group that could wake
+	// anywhere within this camera cell; roaming whales and recycled ocean tiles stay dynamic.
+	nearbyGroups( player ) {
+
+		if ( ! player ) {
+			this.cellX = undefined;
+			return this.groups;
+		}
+		const size = 32;
+		const ix = Math.floor( player.x / size ), iz = Math.floor( player.z / size );
+		if ( ix === this.cellX && iz === this.cellZ ) return this.candidates;
+		this.cellX = ix;
+		this.cellZ = iz;
+		const cx = ( ix + 0.5 ) * size, cz = ( iz + 0.5 ) * size;
+		const margin = size * Math.SQRT1_2;
+		this.candidates.length = 0;
+		for ( const g of this.groups ) {
+			const reach = SIM_RANGE + g.radius + margin;
+			const dx = g.center.x - cx, dz = g.center.z - cz;
+			if ( g.ocean || g.sp.mode === 'escort' || g.sp.mode === 'remora' || dx * dx + dz * dz <= reach * reach ) {
+				this.candidates.push( g );
+			} else {
+				g.active = false;
+			}
+		}
+		return this.candidates;
+
+	}
+
 	// player: the camera position. Fish flee from it underwater, and from the legs of someone
 	// wading in the shallows.
 	update( dt, player ) {
 
+		this.openSea?.update(player);
 		this._frame ++;
 		this.time += dt;
 		this.dt = dt || 1 / 60;
@@ -651,34 +692,40 @@ export class FishSchools {
 
 		}
 
-		let any = false;
-		for ( const g of this.groups ) {
+		const active = this.activeGroups;
+		active.length = 0;
+		for ( const g of this.nearbyGroups( player ) ) {
 
+			if(g.ocean&&!g.resident)continue;
 			const was = g.active;
 			if ( g.sp.mode === 'escort' || g.sp.mode === 'remora' ) {
 
 				const w = this.whale;
 				g.active = !! ( w && w.ready ) && ( ! player || w.brain.position.distanceTo( player ) < SIM_RANGE + 20 );
-				if ( g.active && ! was ) this.attachEscort( g );
+				if ( g.active && ( ! was || g.pod !== w.brain ) ) this.attachEscort( g );
+				g.pod = w?.brain;
 
-			} else g.active = ! player || Math.hypot( g.center.x - player.x, g.center.z - player.z ) < SIM_RANGE + g.radius;
-			if ( g.active && ! was ) this.resume( g );
-			any = any || g.active;
+			} else {
+				const dx = player ? g.center.x - player.x : 0, dz = player ? g.center.z - player.z : 0;
+				g.active = dx * dx + dz * dz < ( SIM_RANGE + g.radius ) ** 2;
+			}
+			if ( g.active ) {
+				this.snapshotPositions( g );
+				active.push( g );
+			}
 
 		}
 
-		this.mesh.visible = any;
-		if ( ! any ) this.batch.fadeMesh.visible = false;
-		if ( ! any ) return;
-		this.prev.set( this.pos );
+		this.mesh.visible = active.length > 0;
+		if ( !active.length ) { this.batch.fadeMesh.visible = false; return; }
 		const steps = dt > 1 / 30 ? Math.min( 3, Math.ceil( dt * 30 ) ) : 1;
 		const h = dt / steps;
-		if ( dt > 0 ) for ( let k = 0; k < steps; k ++ ) for ( const g of this.groups ) if ( g.active ) this.stepGroup( g, h, threat );
+		if ( dt > 0 ) for ( let k = 0; k < steps; k ++ ) for ( const g of active ) this.stepGroup( g, h, threat );
 
 	}
 
-	// a group coming back into range after a pause: no motion blur from the jump in time
-	resume( g ) {
+	// Snapshot only the simulated fish for the motion-vector pass.
+	snapshotPositions( g ) {
 
 		for ( let k = 0; k < g.count; k ++ ) {
 
@@ -1047,13 +1094,13 @@ export class FishSchools {
 				// break the surface: fly
 				this.jump[ i ] = 2;
 				const hs = Math.sqrt( vx * vx + vz * vz ) + 1e-6;
-				const k = ( 1.8 + g.rng() * 0.8 ) / hs;
+				const k = ( (g.ocean?4.2:1.8) + g.rng() * 0.8 ) / hs;
 				vx *= k;
 				vz *= k;
-				vy = 3 + g.rng() * 0.8;
+				vy = (g.ocean?4.5:3) + g.rng() * 0.8;
 				this.splash( nx, nz, vx, vz, L, 0.6 );
 
-			} else if ( ny > ceil ) {
+			} else if ( ny > ceil && this.jump[ i ] === 0 ) {
 
 				ny = ceil;
 				if ( vy > 0 ) vy = 0;
@@ -1082,7 +1129,7 @@ export class FishSchools {
 			g.jumpTimer -= dt;
 			if ( g.jumpTimer <= 0 ) {
 
-				g.jumpTimer = 4 + g.rng() * 10;
+				g.jumpTimer = g.ocean?5+g.rng()*8:4+g.rng()*10;
 				const i = o + Math.floor( g.rng() * n );
 				if ( this.jump[ i ] === 0 && this.pos[ i * 3 + 1 ] > - 2.5 ) this.jump[ i ] = 1;
 
@@ -1140,7 +1187,7 @@ export class FishSchools {
 
 		}
 
-		for ( const h of this.groups ) {
+		for ( const h of this.activeGroups ) {
 
 			if ( h.sp.mode !== 'patrol' || ! h.active ) continue;
 			const d = h.center.distanceTo( g.center );
@@ -1438,9 +1485,8 @@ export class FishSchools {
 		const P = this.pos, V = this.vel, H = this.head, R = this.prev;
 		const kHead = 1 - Math.exp( - dt * 6 ), kRoll = 1 - Math.exp( - dt * 3 );
 		batch.begin();
-		for ( const g of this.groups ) {
-
-			if ( ! g.active ) continue;
+		let records=0;
+		for ( const g of this.activeGroups ) {
 			const sp = g.sp;
 			// whole group out of range / view
 			const gd = Math.hypot( g.center.x - cp.x, g.center.y - cp.y, g.center.z - cp.z );
@@ -1452,6 +1498,7 @@ export class FishSchools {
 			for ( let a = 0; a < g.count; a ++ ) {
 
 				const i = g.offset + a, i3 = i * 3;
+				if ( this.unavailable?.( i ) ) continue;
 				const L = this.size[ i ];
 				const x = P[ i3 ], y = P[ i3 + 1 ], z = P[ i3 + 2 ];
 				const vx = V[ i3 ], vy = V[ i3 + 1 ], vz = V[ i3 + 2 ];
@@ -1499,7 +1546,7 @@ export class FishSchools {
 				// orientation: yaw from the heading, pitch, bank into turns
 				yawPitchRoll( Math.atan2( hx, hz ), - Math.asin( hy ), this.roll[ i ], _q );
 
-				const o = i * 16;
+				const slot=records++, o = slot * 16;
 				D[ o ] = x;
 				D[ o + 1 ] = y;
 				D[ o + 2 ] = z;
@@ -1516,26 +1563,27 @@ export class FishSchools {
 				D[ o + 13 ] = y - R[ i3 + 1 ];
 				D[ o + 14 ] = z - R[ i3 + 2 ];
 				D[ o + 15 ] = dPhase;
+				if ( this.detailedTurtle === i ) continue;
 				// level of detail by size on screen, cross-faded (dithered) over a band before each
 				// switch; faded out over the last tenth of the draw distance
 				const lod = px > LOD_PX[ 0 ] ? 0 : px > LOD_PX[ 1 ] ? 1 : px > LOD_PX[ 2 ] ? 2 : 3;
 				const k0 = this.kind[ i ] + lod;
 				const far = RANGE * 0.9;
-				if ( d > far ) batch.addFade( k0, i, 1 - bandFade( d, far, RANGE + L ), false );
+				if ( d > far ) batch.addFade( k0, slot, 1 - bandFade( d, far, RANGE + L ), false );
 				else if ( lod < 3 && px < LOD_PX[ lod ] * LOD_BAND ) {
 
 					const f = bandFade( - px, - LOD_PX[ lod ] * LOD_BAND, - LOD_PX[ lod ] );
-					batch.addFade( k0, i, f, true );
-					batch.addFade( k0 + 1, i, f, false );
+					batch.addFade( k0, slot, f, true );
+					batch.addFade( k0 + 1, slot, f, false );
 
-				} else batch.add( k0, i );
+				} else batch.add( k0, slot );
 
 			}
 
 		}
 
 		batch.commit();
-		batch.dataAttr.needsUpdate = true;
+		if(records)batch.instanceBuffer.write(D.subarray(0,records*16));
 
 	}
 

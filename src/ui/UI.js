@@ -1924,6 +1924,7 @@ export class UI {
 		// top-left: frame rate, then brand + traversal mode
 		const tl = h( 'div', 'tw-tl' );
 		const stats = this.statsEl = h( 'div', 'tw-stats tw-glass', { 'data-level': 'good', 'aria-hidden': 'true' } );
+		if(!new URLSearchParams(location.search).has('profile'))stats.style.display='none';
 		stats.innerHTML = `
 			<div class="tw-stats-main"><span class="tw-fps">--</span><span class="tw-fps-unit">fps</span></div>
 			<canvas class="tw-spark"></canvas>
@@ -1938,7 +1939,7 @@ export class UI {
 		this.sparkEl = stats.querySelector( '.tw-spark' );
 
 		const brand = h( 'div', 'tw-brand' );
-		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">TIDEWATER</span>`;
+		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">潮崖</span>`;
 		this.modeEl = h( 'div', 'tw-mode is-empty', { role: 'status' } );
 		this.modeIco = h( 'span', 'tw-mode-ico' );
 		this.modeText = h( 'span', 'tw-mode-text' );
@@ -2153,17 +2154,17 @@ export class UI {
 						${ row( k( 'LMB' ), 'Cast, strike, reel<small>Hold to wind up / reel</small>' ) }
 						${ row( k( 'RMB' ), 'Reel in an empty line' ) }
 						${ row( k( 'I' ), 'Cooler and fish log' ) }
-						${ row( k( 'F' ), 'Free camera' ) }
+						${ row( k( 'M' ), '群岛海图' ) }
 						${ row( k( 'T' ), 'Pause time' ) }
 						${ row( k( 'L' ), 'Flashlight' ) }
-						${ row( k( 'M' ), 'Mute' ) }
+						${ row( k( 'U' ), 'Mute' ) }
 					</section>
 					<section>
 						<h3>Interface</h3>
-						${ row( k( 'H' ), 'Settings panel' ) }
+						${ this.allowDebugPanel ? row( k( 'H' ), 'Developer controls' ) : '' }
 						${ row( k( 'P' ), 'Photo mode<small>Hides all interface</small>' ) }
 						${ row( k( 'F1' ) + k( '?' ), 'This sheet' ) }
-						${ row( k( 'Esc' ), 'Release the mouse' ) }
+						${ row( k( 'Esc' ), '游戏设置' ) }
 					</section>
 				</div>
 				<div class="tw-help-guide">
@@ -2188,14 +2189,14 @@ export class UI {
 		el.innerHTML = `
 			<div class="tw-start-inner">
 				${ brandMark( 'tw-start-mark' ) }
-				<div class="tw-start-title">TIDEWATER</div>
-				<button type="button" class="tw-start-cta"><span class="tw-start-pulse" aria-hidden="true"></span>${ icon( 'mouse' ) }<span>Click to explore</span></button>
-				<div class="tw-start-keys">
-					<span><span class="tw-wasd"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Move</span>
-					<span><kbd class="tw-kbd-ico">${ icon( 'mouse' ) }</kbd>Look</span>
-					<span><kbd>E</kbd>Interact</span>
-					<span><kbd>H</kbd>Settings</span>
-					<span><kbd>F1</kbd>All controls</span>
+				<div class="tw-start-title">潮 崖</div>
+				<div class="tw-start-paths">
+					<button type="button" class="tw-start-cta" data-mode="beginner">
+						<strong>新手开局</strong><small>采集、制作、扎营</small>
+					</button>
+					<button type="button" class="tw-start-cta" data-mode="story">
+						<strong>剧情开局</strong><small>去木屋取信</small>
+					</button>
 				</div>
 			</div>`;
 		this.root.append( el );
@@ -2366,7 +2367,7 @@ export class UI {
 
 		if ( e.repeat || this._start ) return;
 
-		if ( e.code === 'KeyH' ) {
+		if ( e.code === 'KeyH' && this.allowDebugPanel !== false ) {
 
 			if ( this._photo ) this.setPhotoMode( false );
 			this.togglePanel();
@@ -2659,6 +2660,7 @@ export class UI {
 
 	togglePanel( force ) {
 
+		if ( this.allowDebugPanel === false ) return false;
 		const open = force === undefined ? ! this._panelOpen : !! force;
 		if ( open === this._panelOpen ) return open;
 		this._panelOpen = open;
@@ -3159,10 +3161,13 @@ export class UI {
 
 	// Resolves on the first click (or Enter / Space). onStart runs inside that
 	// user gesture, so it may call requestPointerLock().
-	showStartOverlay( onStart ) {
+	showStartOverlay( onStart, savedModes = [] ) {
 
 		if ( this._startPromise ) return this._startPromise;
 		const el = this.startEl;
+		for(const button of el.querySelectorAll('[data-mode]')){
+			if(savedModes.includes(button.dataset.mode))button.querySelector('small').textContent='继续上次进度';
+		}
 		this._start = true;
 		this.root.classList.add( 'is-starting' );
 		el.hidden = false;
@@ -3173,16 +3178,9 @@ export class UI {
 
 			const go = ( e ) => {
 
-				if ( e.type === 'keydown' ) {
-
-					if ( e.key !== 'Enter' && e.code !== 'Space' ) return;
-					e.preventDefault();
-					e.stopPropagation();
-
-				}
-
+				const button=e.target.closest?.('button[data-mode]');
+				if(!button)return;
 				el.removeEventListener( 'click', go );
-				window.removeEventListener( 'keydown', go, true );
 				this._start = false;
 				this._startPromise = null;
 				this.root.classList.remove( 'is-starting' );
@@ -3196,13 +3194,13 @@ export class UI {
 				}, 700 );
 				this._overUI = false;
 				this._activity();
-				callHook( onStart );
+				callHook( onStart, button.dataset.mode );
 				resolve();
 
 			};
 
 			el.addEventListener( 'click', go );
-			window.addEventListener( 'keydown', go, true );
+			el.querySelector('[data-mode="'+(savedModes.length===1?savedModes[0]:'beginner')+'"]').focus({preventScroll:true});
 
 		} );
 

@@ -28,8 +28,8 @@ const CLR = [ 0, 0, 0, 0 ];
 // Per frame (App): beginFrame() (internal size, TAAU jitter, the frame camera: setFrameCamera), the
 // scene, flare.kernel.dispatch( 1 ), render() (records the chain, the last pass draws into the canvas
 // texture, or `outputTexture` when set: headless tests), endFrame().
-// Tone mapping: three's ACESFilmicToneMapping with frame.exposure (G.exposure, the app's exposure
-// setting) times the auto exposure, then the sRGB transfer (renderOutput) for the canvas format.
+// Tone mapping uses the ACES shoulder with luminance-preserving highlight gamut compression,
+// then the sRGB transfer for the canvas.
 
 // three's ACES fitted curve (sRGB => XYZ => D65_2_D60 => AP1 => RRT_SAT, RRT + ODT fit,
 // ODT_SAT => XYZ => D60_2_D65 => sRGB), clamped
@@ -39,7 +39,7 @@ fn RRTAndODTFit( v: vec3f ) -> vec3f {
 	let b = v * ( 0.983729 * v + 0.4329510 ) + 0.238081;
 	return a / b;
 }
-fn acesFilmicToneMapping( colorIn: vec3f, exposure: f32 ) -> vec3f {
+fn filmicToneMapping( colorIn: vec3f, exposure: f32 ) -> vec3f {
 	let ACESInputMat = transpose( mat3x3f(
 		0.59719, 0.35458, 0.04823,
 		0.07600, 0.90834, 0.01566,
@@ -48,11 +48,16 @@ fn acesFilmicToneMapping( colorIn: vec3f, exposure: f32 ) -> vec3f {
 		1.60475, -0.53108, -0.07367,
 		-0.10208, 1.10813, -0.00605,
 		-0.00327, -0.07276, 1.07602 ) );
-	var color = colorIn * exposure / 0.6;
-	color = ACESInputMat * color;
-	color = RRTAndODTFit( color );
-	color = ACESOutputMat * color;
-	return clamp( color, vec3f( 0.0 ), vec3f( 1.0 ) );
+	let color = colorIn * exposure / 0.6;
+	let fitted = ACESOutputMat * RRTAndODTFit( ACESInputMat * color );
+	let y = luminance( color );
+	let mappedY = sat( RRTAndODTFit( vec3f( y ) ).r );
+	let chroma = ( color - vec3f( y ) ) * ( mappedY / max( y, 1e-5 ) );
+	let positive = max( chroma.r, max( chroma.g, chroma.b ) );
+	let negative = - min( chroma.r, min( chroma.g, chroma.b ) );
+	let gamut = min( 1.0, min( ( 1.0 - mappedY ) / max( positive, 1e-5 ), mappedY / max( negative, 1e-5 ) ) );
+	let huePreserved = vec3f( mappedY ) + chroma * gamut;
+	return clamp( mix( fitted, huePreserved, 0.66 ), vec3f( 0.0 ), vec3f( 1.0 ) );
 }
 `;
 
@@ -72,12 +77,12 @@ export class PostFX {
 
 		this.uniforms = new UniformBlock( 'PostParams', {
 			aoStrength: [ 'f32', 1.0 ],
-			bloom: [ 'f32', 0.05 ],
-			vignette: [ 'f32', 0.28 ],
-			saturation: [ 'f32', 1.06 ],
-			contrast: [ 'f32', 1.04 ],
-			warmth: [ 'f32', 0.02 ],
-			grain: [ 'f32', 0.012 ],
+			bloom: [ 'f32', 0.072 ],
+			vignette: [ 'f32', 0.16 ],
+			saturation: [ 'f32', 1.035 ],
+			contrast: [ 'f32', 1.015 ],
+			warmth: [ 'f32', 0.0 ],
+			grain: [ 'f32', 0.006 ],
 			sharpen: [ 'f32', 0.45 ], // RCAS strength (0 = off, 1 = strong)
 		}, { label: 'post' } );
 		this.params = this.uniforms.fields;
@@ -357,16 +362,26 @@ ${ first ? /* wgsl */`
 `,
 		} );
 
-		const up = ( small, base ) => new FullscreenPass( {
-			label: 'bloom up', colorFormats: [ 'rgba16float' ], bindings: { bSrc: { texture: small }, bBase: { texture: base } },
+		const up = ( small, base, seed = false ) => new FullscreenPass( {
+			label: 'bloom up', colorFormats: [ 'rgba16float' ],
+			bindings: { bSrc: { texture: small }, bBase: { texture: base }, bExposure: { storage: this.exposure, access: 'read' } },
 			code: TAPS + /* wgsl */`
+// Extract from each scale as it joins the chain, leaving the exposure meter's image ungraded.
+fn bloomHighlight( c: vec3f, exposure: f32 ) -> vec3f {
+	let brightness = luminance( c ) * exposure;
+	let knee = clamp( brightness - 0.45, 0.0, 0.80 );
+	let keep = max( brightness - 0.85, knee * knee / 1.60 );
+	return c * ( min( keep, 18.0 ) / max( brightness, 1e-4 ) );
+}
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	let texel = 1.0 / vec2f( textureDimensions( bSrc ) );
 	let s = ( bTap( uv, texel, 0.0, 0.0 ) * 4.0
 		+ ( bTap( uv, texel, -1.0, 0.0 ) + bTap( uv, texel, 1.0, 0.0 ) + bTap( uv, texel, 0.0, -1.0 ) + bTap( uv, texel, 0.0, 1.0 ) ) * 2.0
 		+ ( bTap( uv, texel, -1.0, -1.0 ) + bTap( uv, texel, 1.0, -1.0 ) + bTap( uv, texel, -1.0, 1.0 ) + bTap( uv, texel, 1.0, 1.0 ) ) ) / 16.0;
-	return vec4f( textureSampleLevel( bBase, smpLinearClamp, uv, 0.0 ).rgb + s, 1.0 );
+	let exposure = frame.exposure * bExposure[ 0 ];
+	let base = bloomHighlight( textureSampleLevel( bBase, smpLinearClamp, uv, 0.0 ).rgb, exposure );
+	return vec4f( base + ${ seed ? 'bloomHighlight( s, exposure )' : 's' }, 1.0 );
 }
 `,
 		} );
@@ -378,7 +393,7 @@ fn fragment( in: FSIn ) -> vec4f {
 			[ down( () => D[ 1 ].texture, false ), D[ 2 ] ],
 			[ down( () => D[ 2 ].texture, false ), D[ 3 ] ],
 			[ down( () => D[ 3 ].texture, false ), D[ 4 ] ],
-			[ up( () => D[ 4 ].texture, () => D[ 3 ].texture ), U[ 3 ] ],
+			[ up( () => D[ 4 ].texture, () => D[ 3 ].texture, true ), U[ 3 ] ],
 			[ up( () => U[ 3 ].texture, () => D[ 2 ].texture ), U[ 2 ] ],
 			[ up( () => U[ 2 ].texture, () => D[ 1 ].texture ), U[ 1 ] ],
 			[ up( () => U[ 1 ].texture, () => D[ 0 ].texture ), U[ 0 ] ],
@@ -439,10 +454,10 @@ ${ reduce }
 	if ( t == 0u ) {
 		let avg = exp2( sumL[ 0 ] / max( sumW[ 0 ], 1e-4 ) );
 		// the eye only partly compensates: dark scenes stay darker (dusk and night must not
-		// look like day), and at night at most one extra stop
+		// look like day). Allow enough night adaptation for unlit forest paths.
 		let ratio = ae.refLum / avg;
 		let partial = select( ratio, pow( ratio, 0.8 ), ratio > 1.0 );
-		let tgt = clamp( partial, ae.min, mix( ae.max, 2.0, frame.night ) );
+		let tgt = clamp( partial, ae.min, mix( ae.max, 3.2, frame.night ) );
 		let cur = aeExposure[ 0 ];
 		let rate = select( ae.down, ae.up, tgt > cur );
 		let k = 1.0 - exp( - frame.dt * rate );
@@ -517,11 +532,15 @@ fn lensBlurred( uv: vec2f ) -> vec3f { return textureSampleLevel( postHalf, smpL
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	var c = lensDroplets( uv ) * postExposure[ 0 ];
-	// white balance nudge + saturation + contrast around mid grey (in linear HDR)
+	// Protect marine blues and unlit foliage from the warm highlights at low sun.
 	c = c * vec3f( 1.0 + post.warmth, 1.0, 1.0 - post.warmth );
 	let l = luminance( c );
-	c = mix( vec3f( l ), c, post.saturation );
-	c = pow( max( c, vec3f( 0.0 ) ) / 0.18, vec3f( post.contrast ) ) * 0.18;
+	c = max( mix( vec3f( l ), c, post.saturation ), vec3f( 0.0 ) );
+	let exposed = l * frame.exposure;
+	let lowSun = ( 1.0 - frame.night ) * smoothstep( 0.0, 0.12, frame.sunDir.y ) * ( 1.0 - smoothstep( 0.18, 0.7, frame.sunDir.y ) );
+	let highlight = smoothstep( 0.14, 0.82, exposed );
+	c *= mix( vec3f( 0.967, 1.003, 1.043 ), vec3f( 1.073, 1.018, 0.91 ), highlight * lowSun ) * ( 1.0 + 0.14 * smoothstep( 0.002, 0.022, exposed ) * ( 1.0 - smoothstep( 0.055, 0.24, exposed ) ) * ( 1.0 - frame.night ) );
+	c *= pow( max( l, 1e-5 ) / 0.18, post.contrast - 1.0 );
 	// vignette (elliptical, soft)
 	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
 	let v = 1.0 - smoothstep( 0.25, 0.75, length( dv ) ) * post.vignette;
@@ -532,8 +551,7 @@ fn fragment( in: FSIn ) -> vec4f {
 	let fi = frame.frameIndex;
 	let n = ( postHash( px, fi ) + postHash( px + vec2u( 7919u, 104729u ), fi ) - 1.0 ) * 0.5;
 	c = c + c * ( n * post.grain );
-	// renderOutput: ACES filmic tone mapping with the exposure, sRGB transfer
-	let t = acesFilmicToneMapping( c, frame.exposure );
+	let t = filmicToneMapping( c, frame.exposure );
 	// +-1 LSB triangular dither before the 8-bit output: no banding in the sky gradients
 	let dq = ( postHash( px + vec2u( 31337u, 271u ), fi ) + postHash( px + vec2u( 1013u, 65537u ), fi ) - 1.0 ) / 255.0;
 	return vec4f( linearToSrgb( t ) + vec3f( dq ), 1.0 );

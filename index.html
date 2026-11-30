@@ -1,13 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1" />
-	<title>Tidewater</title>
+	<title>潮崖 · 最后一盏灯</title>
 	<link rel="preload" as="image" href="ui/keyart-720.jpg" imagesrcset="ui/keyart-720.jpg 1280w, ui/keyart.jpg 2560w" imagesizes="100vw" />
-	<link rel="preconnect" href="https://fonts.googleapis.com" />
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Caveat+Brush&family=Kalam:wght@400;700&display=swap" rel="stylesheet" />
 	<link rel="stylesheet" href="/src/ui/ui.css" />
 	<style>
 		html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
@@ -20,14 +17,14 @@
 <body>
 	<div id="app"></div>
 	<div id="fps">-- fps</div>
-	<div id="loader" role="status" aria-live="polite" aria-label="Loading Tidewater">
+	<div id="loader" role="status" aria-live="polite" aria-label="正在准备潮崖群岛">
 		<img class="loader-art" src="ui/keyart-720.jpg" srcset="ui/keyart-720.jpg 1280w, ui/keyart.jpg 2560w" sizes="100vw" alt="" decoding="async" fetchpriority="high" onload="this.classList.add('is-in')" />
 		<div class="loader-scrim"></div>
 		<div class="loader-inner">
 			<div class="loader-brand">
-				<p class="loader-kicker">An island fishing game</p>
-				<h1 class="loader-title">TIDEWATER</h1>
-				<p class="loader-tagline">Take the boat out, work the reef and the deep water, and sell your catch to Joe before dark.</p>
+				<p class="loader-kicker">群岛航海日志</p>
+				<h1 class="loader-title">潮 崖</h1>
+				<p class="loader-tagline">风暴过后，白墙港的航标只剩短短的一闪。海岸有人在等一封信。</p>
 			</div>
 			<div class="loader-panel">
 				<div class="loader-row">
@@ -39,14 +36,14 @@
 				<div class="loader-tips">
 					<span class="loader-tip-label">Tip</span>
 					<div class="loader-tip-list">
-						<p class="loader-tip">Press <kbd>R</kbd> for the rod. Hold the left mouse button to wind up, release to cast: the longer you hold, the farther it goes.</p>
-						<p class="loader-tip">Watch the bobber. A few nibbles, then it's pulled under: click the left mouse button that moment to set the hook.</p>
-						<p class="loader-tip">In a fight, hold to reel but keep the line tension in the green. Ease off when the fish runs, or the line snaps.</p>
-						<p class="loader-tip">What bites depends on where you fish: the shallows, the reef, the deep water past the drop-off, and the time of day.</p>
-						<p class="loader-tip">Joe at the fish stand by the pier buys your catch. Fish are worth more by weight, so bring the big ones in.</p>
-						<p class="loader-tip">Marta at the boathouse sells upgrades: stronger line, a faster reel, a bigger hold, more fuel and a fish finder.</p>
-						<p class="loader-tip">Press <kbd>E</kbd> at the boat to board, at the wheel to take the helm, and again to step away and walk the deck.</p>
-						<p class="loader-tip">Press <kbd>I</kbd> for your cooler and the fish log. Deck lights from Marta let you fish after dark.</p>
+						<p class="loader-tip">初望屿南滩有一只搁浅邮筒。靠近它，按 E 读渡约。</p>
+						<p class="loader-tip">M 打开海图。亲自经过的水道和海岸会留在图上。</p>
+						<p class="loader-tip">按 J 翻航海日志，读过的潮尺和观测记录都在里面。</p>
+						<p class="loader-tip">火塘可以烧陶钵、煮水和烤植物。按 B 整理背包。</p>
+						<p class="loader-tip">长途航行前，带上水、食物和返程的燃料。</p>
+						<p class="loader-tip">靠近船舷按 E，上甲板后走到舵轮再按 E 掌舵。</p>
+						<p class="loader-tip">下潜时看氧量，气穴与浮标可用来恢复呼吸。</p>
+						<p class="loader-tip">按 R 拿鱼竿，按住鼠标左键蓄力，松手抛线。</p>
 					</div>
 				</div>
 			</div>

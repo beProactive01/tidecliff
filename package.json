@@ -5,9 +5,11 @@
     "dev": "vite --host 127.0.0.1 --port 5189",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/game-logic.mjs && node test/engine-smoke.mjs"
+    "test": "node test/game-logic.mjs && node test/engine-smoke.mjs && node test/expedition.mjs && node test/life-player.mjs && node test/field-assets.mjs && node test/camp-and-exploration.mjs && node test/open-sea.mjs",
+    "test:release": "node tools/verify-release.mjs"
   },
   "devDependencies": {
+    "meshoptimizer": "^1.3.0",
     "vite": "^8.3.0",
     "webgpu": "^0.6.1"
   },

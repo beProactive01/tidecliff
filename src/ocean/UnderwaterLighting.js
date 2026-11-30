@@ -4,6 +4,7 @@ import { ComputeKernel } from '../engine/gpu/Compute.js';
 import { Vector2 } from '../engine/math/index.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { surfaceModule } from '../engine/render/wgsl/lighting.js';
+import { reefOptics } from './ReefOptics.js';
 import { FFT_SIZE } from './OceanFFT.js';
 
 // The wave terms the lighting needs at a point depend on its xz only (surface height, slope and foam
@@ -210,7 +211,7 @@ fn _uwMapLookup( xz: vec2f, waves: bool ) -> UwMapSample {
 	};
 
 	// the hooks bind only the maps (+ caustics, clouds, terrain hill shadow)
-	const hookDeps = [ commonModule, surfaceModule, mapModule, caustics && caustics.module, clouds && clouds.module, terrain && terrain.module ].filter( Boolean );
+	const hookDeps = [ reefOptics, surfaceModule, mapModule, caustics && caustics.module, clouds && clouds.module, terrain && terrain.module ].filter( Boolean );
 
 	const direct = new ShaderModule( {
 		name: 'hook-directModulation-underwater',
@@ -241,7 +242,7 @@ fn hookDirectModulation( P: vec3f, N: vec3f ) -> vec3f {
 			let under = smoothstep( 0.0, 0.08, d );
 			let Ls = refract( - frame.sunDir, vec3f( 0.0, 1.0, 0.0 ), 1.0 / 1.333 );
 			let mu = max( - Ls.y, 0.15 );
-			let atten = exp( - ( frame.waterAbsorption + frame.waterScattering ) * d / mu );
+			let atten = exp( - ( reefAbsorption(d*.5) + reefScattering(d*.5) ) * d / mu );
 #if UNDERWATER_LIGHTING == 2
 #if REFRACTION_CLIP
 			// the refraction source is half resolution and seen blurred: no dispersion
@@ -252,7 +253,7 @@ fn hookDirectModulation( P: vec3f, N: vec3f ) -> vec3f {
 #else
 			let caust = vec3f( 1.0 );
 #endif
-			result = mix( vec3f( 1.0 ), atten * caust, under );
+			result = mix( vec3f( 1.0 ), atten * mix(vec3f(1.0),caust,.45+.42*max(N.y,0.0)), under );
 		}
 	}
 #endif
@@ -283,7 +284,7 @@ fn hookAmbientModulation( P: vec3f, N: vec3f ) -> vec3f {
 		let d = max( uwMapLookup( P.xz, false ).mean - P.y, 0.0 );
 		let under = smoothstep( 0.0, 0.1, d );
 		// diffuse downwelling light: effective path ~1.2x depth, plus a little in-scattered blue
-		let atten = exp( - ( frame.waterAbsorption + frame.waterScattering ) * d * 1.2 ) * 0.85 + vec3f( 0.0, 0.02, 0.04 ) * exp( d * -0.1 );
+		let atten = exp( - ( reefAbsorption(d*.5) + reefScattering(d*.5) ) * d * 1.2 ) * 0.85 + vec3f( 0.0, 0.02, 0.04 ) * exp( d * -0.1 );
 		result = mix( vec3f( 1.0 ), atten, under );
 	}
 #endif

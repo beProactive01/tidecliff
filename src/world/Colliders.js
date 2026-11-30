@@ -9,8 +9,25 @@ export class Colliders {
 		this.boxes = [];
 		this.cylinders = [];
 		this._v = new THREE.Vector3();
+		this.boxGrid = new Map();
+		this.treeGrid = new Map();
 
 	}
+
+ // Cells overlap by the walker radius so a normal movement query needs one bucket only.
+ _insert(grid,item,x,z,radius) {
+  const reach=radius+2;
+  for(let zc=Math.floor((z-reach)/16);zc<=Math.floor((z+reach)/16);zc++)
+   for(let xc=Math.floor((x-reach)/16);xc<=Math.floor((x+reach)/16);xc++){
+    const key=xc+','+zc;let bucket=grid.get(key);
+    if(!bucket){bucket=[];grid.set(key,bucket);}bucket.push(item);
+   }
+ }
+ _near(grid,x,z){return grid.get(Math.floor(x/16)+','+Math.floor(z/16))||[];}
+ removeBox(box){
+  const i=this.boxes.indexOf(box);if(i<0)return;this.boxes.splice(i,1);
+  for(const bucket of this.boxGrid.values()){const j=bucket.indexOf(box);if(j>=0)bucket.splice(j,1);}
+ }
 
 	// center: world center, half: half extents (x, y, z) in the box's local frame, rotY: yaw (radians)
 	addBox( center, half, rotY = 0, { walkable = false, solid = true, tag = '' } = {} ) {
@@ -23,6 +40,7 @@ export class Colliders {
 			radius: Math.hypot( half.x, half.z ),
 		};
 		this.boxes.push( b );
+		this._insert(this.boxGrid,b,center.x,center.z,b.radius);
 		return b;
 
 	}
@@ -31,6 +49,7 @@ export class Colliders {
 
 		const c = { x, z, radius, yMin, yMax, tag };
 		this.cylinders.push( c );
+		this._insert(this.treeGrid,c,x,z,radius);
 		return c;
 
 	}
@@ -52,7 +71,7 @@ export class Colliders {
 	groundHeightAt( x, z, maxY, pad = 0 ) {
 
 		let best = - Infinity;
-		for ( const b of this.boxes ) {
+		for ( const b of (pad<=2 ? this._near(this.boxGrid,x,z) : this.boxes) ) {
 
 			if ( ! b.walkable || b.top > maxY ) continue;
 			if ( Math.abs( x - b.center.x ) > b.radius + pad + 0.01 || Math.abs( z - b.center.z ) > b.radius + pad + 0.01 ) continue;
@@ -69,7 +88,7 @@ export class Colliders {
 	resolveCapsule( pos, radius, height, stepHeight = 0.35 ) {
 
 		let hit = false;
-		for ( const b of this.boxes ) {
+		for ( const b of (radius<=2 ? this._near(this.boxGrid,pos.x,pos.z) : this.boxes) ) {
 
 			if ( ! b.solid ) continue;
 			if ( pos.y + height < b.bottom || pos.y + stepHeight > b.top ) continue;
@@ -101,15 +120,15 @@ export class Colliders {
 
 		}
 
-		for ( const c of this.cylinders ) {
+		for ( const c of (radius<=2 ? this._near(this.treeGrid,pos.x,pos.z) : this.cylinders) ) {
 
-			if ( pos.y + height < c.yMin || pos.y + stepHeight > c.yMax ) continue;
+			if ( c.disabled || pos.y + height < c.yMin || pos.y + stepHeight > c.yMax ) continue;
 			const dx = pos.x - c.x, dz = pos.z - c.z;
 			const r = c.radius + radius;
 			const d2 = dx * dx + dz * dz;
 			if ( d2 >= r * r ) continue;
 			const d = Math.sqrt( d2 ) || 1e-4;
-			pos.x = c.x + dx / d * r;
+			pos.x = c.x + (d2===0 ? 1 : dx / d) * r;
 			pos.z = c.z + dz / d * r;
 			hit = true;
 

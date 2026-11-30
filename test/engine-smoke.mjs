@@ -1,4 +1,6 @@
 import { writePNG } from './headless.mjs';
+import assert from 'node:assert/strict';
+import { ComputeKernel } from '../src/engine/gpu/Compute.js';
 import { GPU } from '../src/engine/gpu/GPU.js';
 import { RenderTarget } from '../src/engine/gpu/Texture.js';
 import { readTexture } from '../src/engine/gpu/Readback.js';
@@ -9,7 +11,7 @@ import { SunShadows } from '../src/engine/render/Shadows.js';
 import { FullscreenPass } from '../src/engine/render/FullscreenPass.js';
 import * as E from '../src/engine/index.js';
 
-await GPU.init( { headless: true } );
+await GPU.init( { headless: true, requiredLimits: { maxSampledTexturesPerShaderStage: 16 } } );
 const W = 640, H = 360;
 const scene = new E.Scene();
 const ground = new E.Mesh( new E.PlaneGeometry( 60, 60 ).rotateX( - Math.PI / 2 ), new Material( { name: 'ground', color: 0x9a8a70, roughness: 0.9 } ) );
@@ -33,6 +35,22 @@ G.sunColor.value.setRGB( 3, 2.9, 2.7 );
 G.skyIrradiance.value.setRGB( 0.25, 0.32, 0.45 );
 
 const rt = new RenderTarget( W, H, { colors: [ 'rgba16float', 'rgba16float', 'rgba8unorm' ], depth: 'depth32float', label: 'scene' } );
+// Chrome 138 exposes 16 sampled textures. Shared WGSL libraries may declare more
+// as long as only statically reachable resources occupy the pipeline layout.
+const sharedMaps = Object.fromEntries( Array.from( { length: 17 }, ( _, i ) => [ 'map' + i, { texture: rt.texture } ] ) );
+const helpers = Object.keys( sharedMaps ).map( key => `fn read_${key}() -> f32 { return textureLoad(${key}, vec2i(0), 0).x; }` ).join( '\n' );
+GPU.device.pushErrorScope( 'validation' );
+const probe = new ComputeKernel( {
+	label: 'shared texture limit regression', bindings: sharedMaps, entryPoint: 'bake',
+	code: helpers + '\n@compute @workgroup_size(1) fn bake() { let x = read_map16(); }',
+} );
+await GPU.pipelinesReady();
+assert.deepEqual( probe.bindings._bindings, [16] );
+probe.dispatch( 1 ); GPU.submit();
+await GPU.queue.onSubmittedWorkDone();
+assert.equal( await GPU.device.popErrorScope(), null );
+const failed = new Error( 'injected pipeline diagnostic' );
+assert.throws( () => GPU.ready( { pipeline: null, error: failed } ), e => e === failed );
 const mr = new MeshRenderer();
 const shadows = new SunShadows();
 const tonemap = new FullscreenPass( { label: 'tonemap', colorFormats: [ 'rgba8unorm' ], bindings: { hdr: { texture: () => rt.texture } },

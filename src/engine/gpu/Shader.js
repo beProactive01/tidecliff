@@ -335,6 +335,7 @@ export class BindingSet {
 
 			const l = this.described[ i ].layout;
 			const st = stageOf[ this.names[ i ] ];
+			if ( st === 'unused' ) l.visibility = 0;
 			if ( st === 'fragment' && ( l.visibility & GPUShaderStage.FRAGMENT ) ) l.visibility = GPUShaderStage.FRAGMENT;
 			if ( st === 'vertex' && ( l.visibility & GPUShaderStage.VERTEX ) ) l.visibility = GPUShaderStage.VERTEX;
 
@@ -349,10 +350,15 @@ export class BindingSet {
 
 		}
 
-		this.layout = getBindGroupLayout( this.described.map( ( d, i ) => ( { binding: i, ...d.layout } ) ), label );
+		// Keep all WGSL declarations for shared helper functions. Only resources reachable
+		// from a pipeline entry point occupy a slot in its layout and bind group.
+		const entries = this.described.map( ( d, binding ) => ( { binding, ...d.layout } ) )
+			.filter( ( entry ) => entry.visibility !== 0 );
+		this.layout = getBindGroupLayout( entries, label );
 		this.group = null;
-		const n = this.names.length;
-		this._specs = this.names.map( ( k ) => specs[ k ] );
+		this._bindings = entries.map( ( entry ) => entry.binding );
+		const n = entries.length;
+		this._specs = this._bindings.map( ( index ) => specs[ this.names[ index ] ] );
 		this._kinds = this._specs.map( kindOf );
 		this._blocks = this._specs.filter( ( sp ) => sp.uniform ).map( ( sp ) => sp.uniform );
 		this._objs = new Array( n ).fill( null ); // scratch: resolved resources of this call
@@ -438,7 +444,7 @@ export class BindingSet {
 		}
 
 		const entries = new Array( n );
-		for ( let i = 0; i < n; i ++ ) entries[ i ] = { binding: i, resource: resourceOf( specs[ i ] ) };
+		for ( let i = 0; i < n; i ++ ) entries[ i ] = { binding: this._bindings[ i ], resource: resourceOf( specs[ i ] ) };
 		this.group = GPU.device.createBindGroup( { label: this.label, layout: this.layout, entries } );
 		this._entry = { objs: objs.slice(), vers: vers.slice(), group: this.group };
 		cache.unshift( this._entry );
@@ -516,7 +522,7 @@ export function group0ForBlock( block, stage = 'render' ) {
 // Assemble a full WGSL source: structs, group 0/1 declarations, module code, main code.
 //   modules: ShaderModule[]; bindings: extra { name: spec } (material resources); code: main WGSL
 // returns { code, bindings: BindingSet (group 1), group0: BindingSet }
-export function composeShader( { modules = [], bindings = {}, code = '', defines = {}, stage = 'render', label = 'shader', header = '' } ) {
+export function composeShader( { modules = [], bindings = {}, code = '', defines = {}, stage = 'render', label = 'shader', header = '', entryPoint = 'main' } ) {
 
 	const mods = collectModules( modules );
 	const specs = {};
@@ -530,44 +536,52 @@ export function composeShader( { modules = [], bindings = {}, code = '', defines
 	for ( const k in bindings ) specs[ k ] = bindings[ k ];
 	let stageOf = null;
 	let demote = null;
-	if ( stage === 'render' && /@vertex\s+fn\s+vs\b/.test( code ) ) {
+	if ( stage === 'compute' || /@vertex\s+fn\s+vs\b/.test( code ) ) {
 
 		// bindings only one entry point can reach are declared for that stage only (per-stage limits:
 		// 12 uniform buffers, 16 sampled textures on some adapters)
 		let all = '';
 		for ( const m of mods ) all += m.code + '\n';
-		const full = preprocess( all + code, defines );
-		const usedV = reachableIdentifiers( full, 'vs' );
-		const usedF = /@fragment\s+fn\s+fs\b/.test( full ) ? reachableIdentifiers( full, 'fs' ) : null;
-		stageOf = {};
-		for ( const k in specs ) {
+		const full = preprocess( all + code, defines ).replace( /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '' );
+		if ( stage === 'compute' ) {
 
-			if ( ! usedV.has( k ) && ( ! usedF || usedF.has( k ) ) ) stageOf[ k ] = 'fragment';
-			else if ( usedF && ! usedF.has( k ) && usedV.has( k ) ) stageOf[ k ] = 'vertex';
+			const used = reachableIdentifiers( full, entryPoint );
+			stageOf = Object.fromEntries( Object.keys( specs ).filter( k => ! used.has( k ) ).map( k => [ k, 'unused' ] ) );
 
-		}
+		} else {
+			const usedV = reachableIdentifiers( full, 'vs' );
+			const usedF = /@fragment\s+fn\s+fs\b/.test( full ) ? reachableIdentifiers( full, 'fs' ) : null;
+			stageOf = {};
+			for ( const k in specs ) {
 
-		// still over the uniform buffer budget of a stage (frame + per-draw blocks take 2 of 12): the
-		// excess blocks are bound as read-only storage buffers instead (same struct layout)
-		demote = new Set();
-		const limits = GPU.limits || {};
-		const maxU = ( limits.maxUniformBuffersPerShaderStage || 12 ) - 2;
-		const maxS = { vertex: limits.maxStorageBuffersInVertexStage ?? 4, fragment: limits.maxStorageBuffersInFragmentStage ?? limits.maxStorageBuffersPerShaderStage ?? 8 };
-		const inStage = ( k, st ) => ! stageOf[ k ] || stageOf[ k ] === st;
-		for ( const st of [ 'fragment', 'vertex' ] ) {
+				if ( ! usedV.has( k ) ) stageOf[ k ] = usedF?.has( k ) ? 'fragment' : 'unused';
+				else if ( ! usedF?.has( k ) ) stageOf[ k ] = 'vertex';
 
-			const uniforms = Object.keys( specs ).filter( ( k ) => specs[ k ].uniform && inStage( k, st ) && ! demote.has( k ) );
-			let storage = Object.keys( specs ).filter( ( k ) => ( specs[ k ].storage || demote.has( k ) ) && inStage( k, st ) ).length;
-			// prefer blocks the other stage doesn't see, the smallest last-declared first
-			uniforms.sort( ( a, b ) => ( stageOf[ a ] === st ? 0 : 1 ) - ( stageOf[ b ] === st ? 0 : 1 ) );
-			let n = uniforms.length;
-			for ( const k of uniforms ) {
+			}
 
-				if ( n <= maxU ) break;
-				if ( storage >= maxS[ st ] ) break;
-				demote.add( k );
-				storage ++;
-				n --;
+			// still over the uniform buffer budget of a stage (frame + per-draw blocks take 2 of 12): the
+			// excess blocks are bound as read-only storage buffers instead (same struct layout)
+			demote = new Set();
+			const limits = GPU.limits || {};
+			const maxU = ( limits.maxUniformBuffersPerShaderStage || 12 ) - 2;
+			const maxS = { vertex: limits.maxStorageBuffersInVertexStage ?? 4, fragment: limits.maxStorageBuffersInFragmentStage ?? limits.maxStorageBuffersPerShaderStage ?? 8 };
+			const inStage = ( k, st ) => ! stageOf[ k ] || stageOf[ k ] === st;
+			for ( const st of [ 'fragment', 'vertex' ] ) {
+
+				const uniforms = Object.keys( specs ).filter( ( k ) => specs[ k ].uniform && inStage( k, st ) && ! demote.has( k ) );
+				let storage = Object.keys( specs ).filter( ( k ) => ( specs[ k ].storage || demote.has( k ) ) && inStage( k, st ) ).length;
+				// prefer blocks the other stage doesn't see, the smallest last-declared first
+				uniforms.sort( ( a, b ) => ( stageOf[ a ] === st ? 0 : 1 ) - ( stageOf[ b ] === st ? 0 : 1 ) );
+				let n = uniforms.length;
+				for ( const k of uniforms ) {
+
+					if ( n <= maxU ) break;
+					if ( storage >= maxS[ st ] ) break;
+					demote.add( k );
+					storage ++;
+					n --;
+
+				}
 
 			}
 

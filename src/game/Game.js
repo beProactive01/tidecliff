@@ -15,6 +15,7 @@ import { Guide } from './Guide.js';
 
 // how long the catch card stays up unless dismissed (ms)
 const CATCH_CARD_MS = 9000;
+const shoreChecks = [ [ 0, 0 ], [ 6, 0 ], [ -6, 0 ], [ 0, 6 ], [ 0, -6 ], [ 4, 4 ], [ -4, 4 ], [ 4, -4 ], [ -4, -4 ] ];
 
 // The fishing game on top of the world:
 //   R          take out / put away the rod (on foot, on the pier, on the boat's deck)
@@ -29,7 +30,6 @@ export class Game {
 
 		this.app = app;
 		this.state = new GameState();
-		this.state.load();
 		this.rod = new FishingRod( { scene: app.scene, camera: app.camera, query: app.query, terrain: app.terrainData, audio: app.audio } );
 		this.rod.onLand = ( where ) => this.onBobberLanded( where );
 		this.stand = new FishStand( { scene: app.scene, terrain: app.terrainData, colliders: app.colliders } );
@@ -148,9 +148,11 @@ export class Game {
 			const ui = app.ui.ui;
 			this.hud = new GameHUD( ui, this );
 			// the minimap (lower right) and the first-play guide (intro, one-time tips; replay from F1)
+			if(!app.expedition){
 			this.minimap = new Minimap( ui.hud || ui.root, this );
 			this.guide = new Guide( ui, this, this.minimap );
 			ui.onReplayGuide = () => this.guide.replay();
+			}
 
 		}
 
@@ -205,7 +207,7 @@ export class Game {
 		}
 
 		// bites and the fight
-		if ( rod.state === 'floating' ) this.updateBite( dt );
+		if ( rod.state === 'floating' ) this.updateBite( dt * ((app.expedition?.state.baitUntil||0)>(app.expedition?.state.clock||0)?1.45:1) );
 		else if ( ! this.fight ) rod.dip = Math.max( 0, rod.dip - dt * 4 );
 		if ( this.fight ) this.updateFight( dt, lmb && ! panelOpen );
 
@@ -288,26 +290,28 @@ export class Game {
 		const rod = this.rod, p = this.app.player;
 		if ( ! rod.equipped ) {
 
-			// by the water (boat deck, pier, the wet beach, wading): suggest the rod
-			const byWater = p.mode === 'deck' || ( p.mode === 'walk' && [ 'wood', 'wetsand', 'water' ].includes( p.surface ) );
-			return byWater ? { key: 'R', text: 'Take out the rod' } : null;
+			const water = ( p.waterMean ?? 0 ) - .45;
+			const terrain = this.app.terrainData, pos = p.position;
+			const byWater = p.mode === 'deck' || ( p.mode === 'walk' &&
+				shoreChecks.some( ( [ x, z ] ) => terrain.heightAt( pos.x + x, pos.z + z ) < water ) );
+			return byWater ? { key: 'R', text: '拿出鱼竿' } : null;
 
 		}
 
 		const b = this.bite;
 		switch ( rod.state ) {
 
-			case 'idle': return { key: 'LMB', text: 'Hold to wind up, release to cast   ·   R  put the rod away' };
-			case 'windup': return { key: 'LMB', text: 'Release to cast (hold longer to cast farther)' };
+			case 'idle': return { key: 'LMB', text: '按住蓄力，松开抛线　·　R 收竿' };
+			case 'windup': return { key: 'LMB', text: '松开抛线，蓄力越久抛得越远' };
 			case 'flying': return null;
 			case 'floating':
-				if ( b && b.phase === 'take' ) return { key: 'LMB', text: 'Strike now!' };
-				if ( b && b.phase === 'nibble' ) return { key: '…', text: 'Something\'s nibbling · wait until the bobber is pulled under' };
-				return { key: 'RMB', text: 'Waiting for a bite · right-click to reel the line in' };
-			case 'retrieving': return { key: 'RMB', text: 'Reeling in' };
+				if ( b && b.phase === 'take' ) return { key: 'LMB', text: '提竿！' };
+				if ( b && b.phase === 'nibble' ) return { key: '…', text: '鱼在试饵，等浮标沉下去' };
+				return { key: 'RMB', text: '等待咬钩，点按可收线' };
+			case 'retrieving': return { key: 'RMB', text: '正在收线' };
 			case 'fighting': return this.fight && this.fight.tension > this.fight.band[ 1 ]
-				? { key: 'LMB', text: 'Too much tension · let go!' }
-				: { key: 'LMB', text: 'Hold to reel · let go when the tension goes red' };
+				? { key: 'LMB', text: '鱼线太紧，松手！' }
+				: { key: 'LMB', text: '按住收线，张力变红时松手' };
 			case 'landing': return null;
 			default: return null;
 
@@ -360,7 +364,7 @@ export class Game {
 		for ( const v of this.vendors ) v.talking = !! ( hud && hud.standOpen && hud.vendor === v );
 		if ( hud && hud.standOpen && ( ! near || near !== hud.vendor ) ) hud.closeStand();
 		if ( ! near || this.fight || this._cardDismissed || ( hud && hud.catchOpen ) ) return;
-		if ( ! p.prompt ) p.prompt = { key: 'E', text: hud && hud.standOpen ? 'Leave' : `Talk to ${ near.name.split( ' ·' )[ 0 ] }` };
+		if ( ! p.prompt ) p.prompt = { key: 'E', text: hud && hud.standOpen ? '结束交谈' : `交谈 · ${ near.name.split( ' ·' )[ 0 ] }` };
 		if ( inp.hit( 'KeyE' ) ) {
 
 			if ( ! hud ) {
@@ -496,7 +500,7 @@ export class Game {
 		}
 
 		const g = this.state.stats;
-		this.fight = new CatchMinigame( { species: b.species, kg: b.kg, lineKg: g.lineKg, reelSpeed: g.reelSpeed, distance: Math.max( 3, this.rod.lineOut ) } );
+		this.fight = new CatchMinigame( { species: b.species, kg: b.kg, lineKg: g.lineKg * (this.app.expedition?.state.bag.rod_item && this.app.expedition.state.workTool('rod_item') ? 1.5 : 1), reelSpeed: g.reelSpeed, distance: Math.max( 3, this.rod.lineOut ) } );
 		this.bite = null;
 		this.rod.hook();
 		this.toast( 'Fish on!', 1200 );
@@ -506,7 +510,9 @@ export class Game {
 	updateFight( dt, reeling ) {
 
 		const f = this.fight;
-		const st = f.update( dt, reeling );
+		const assisted = this.app.expedition?.state.options?.calm;
+  // The assist lets the drag slip during a surge while the player holds the reel.
+  const st = f.update( dt, reeling && !(assisted && f.tension > .79) );
 		// the fish thrashes at the surface as each run starts
 		const au = this.app.audio;
 		if ( f.surge > 0.6 && ! f._splashed && au && au.fishSplash ) au.fishSplash( this.rod.bobber, 0.3 + 0.5 * Math.min( 1, f.kg / 8 ) );

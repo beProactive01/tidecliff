@@ -153,9 +153,9 @@ export class Vegetation {
 		};
 
 		this.palms = add( new VegType( 'palms', recs.palms, {
-			nearRange: PALM_NEAR, margin: 10, refreshDistance: 6, farExcludeNear: true, sortNear: true,
+			nearRange: PALM_NEAR, margin: 10, refreshDistance: 6, sortNear: true,
 			near: [ { geometry: palmNear.geometry, material: leafMat, castShadow: true, name: 'veg-palm' } ],
-			far: { parts: [ { geometry: palmFar.geometry, material: leafMat, name: 'veg-palm-far' } ], fade: CANOPY_FAR },
+			far: { tiled: true, parts: [ { geometry: palmFar.geometry, material: leafMat, name: 'veg-palm-far' } ], fade: CANOPY_FAR },
 		} ) );
 
 		// understory: young palms and ferns in one mesh; the plant kind rides on the seed
@@ -197,9 +197,9 @@ export class Vegetation {
 			...recs.shrubs.map( ( r ) => ( { ...r, qr: SHRUB_NEAR + 10 } ) ),
 		];
 		this.canopy = add( new VegType( 'canopy', canopyRecs, {
-			nearRange: TREE_NEAR, margin: 10, sortNear: true, sortFar: true, farRefresh: 16,
+			nearRange: TREE_NEAR, margin: 10, sortNear: true,
 			near: [ { geometry: canopy.geometry, material: canopyMat, castShadow: true, name: 'veg-canopy' } ],
-			far: { parts: [ { geometry: buildImpostorQuad(), material: impostorMat, name: 'veg-canopy-far' } ], fade: CANOPY_FAR },
+			far: { tiled: true, parts: [ { geometry: buildImpostorQuad(), material: impostorMat, name: 'veg-canopy-far' } ], fade: CANOPY_FAR },
 		} ) );
 
 		// alpha-tested foliage after the opaque ground (terrain, rocks, buildings) and the far crowns

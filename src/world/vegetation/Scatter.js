@@ -1,3 +1,5 @@
+import { plantStrandForest } from '../../expedition/CoastalForest.js';
+import { islands, coast, islandAt } from '../../expedition/Archipelago.js';
 import * as THREE from '../../engine/index.js';
 import { Noise2D, mulberry32, smoothstep, clamp } from '../../util/Noise.js';
 import { WORLD } from '../WorldLayout.js';
@@ -631,6 +633,45 @@ export function scatterVegetation( site, seed = 99 ) {
 
 	} );
 
+ for (const a of islands) {
+  const reach=a.r*1.2;
+  scatter(rand,a.x-reach,a.z-reach,a.x+reach,a.z+reach,a.r>250?11:4.7,(x,z)=>{
+   const d=coast(a,x,z);
+   if(d<a.beach*.86 || (a.id==='first' && Math.hypot(x-1,z-516)<12)) return;
+   const terrain=site.terrain;
+   if(terrain.path[Math.floor(z-terrain.origin)*terrain.res+Math.floor(x-terrain.origin)]>55)return;
+   const y=terrain.heightAt(x,z), yaw=rand()*TAU, s=.7+rand()*.55, sy=.8+rand()*.45;
+   const plant={x,y:y-.05,z,s,sy,yaw,la:yaw,l:sy,H:12.5*s*sy,seed:rand()};
+   const pick=rand();
+   if(pick<.20) out.palms.push(beachPalm(x,z,y));
+   else if(pick<.44 && d>a.beach*1.6) out.trees.push(plant);
+   else if(pick<.60) out.shrubs.push({...plant,l:-sy,H:1.6*s*sy});
+   else if(pick<.72) out.bananas.push({...plant,l:.05,H:1.8*s});
+   else out.ferns.push({...plant,l:0,H:.05});
+  });
+ }
+ plantStrandForest(site.terrain,islands,out);
+ // Continuous stands on the big islands and the western headland use the same
+ // records for near trunks, distance impostors and harvestable trees.
+ const woodland=mulberry32(708311),terrain=site.terrain;
+ for(const a of islands){
+  const reach=a.extent,first=a.id==='first';
+  scatter(woodland,a.x-reach,a.z-reach,a.x+reach,a.z+reach,first?5.4:a.r>250?11:9,(x,z)=>{
+   if(first&&x> -37)return;
+   const d=coast(a,x,z);if(d<a.beach*1.25)return;
+   const k=Math.floor(z-terrain.origin)*terrain.res+Math.floor(x-terrain.origin);
+   if(terrain.path[k]>42||terrain.sand[k]>110||terrain.rock[k]>.77)return;
+   const canopy=.54+.18*Math.sin(x*.038+Math.sin(z*.021)*2)+.18*Math.cos(z*.034-a.angle);
+   if(woodland()>canopy)return;
+   const y=terrain.heightAt(x,z),s=.85+woodland()*.45,sy=.91+woodland()*.31,yaw=woodland()*TAU;
+   out.trees.push({x,y:y-.06,z,s,sy,yaw,la:yaw,l:sy,H:12.5*s*sy,seed:woodland()});
+   if(first&&woodland()<.72){
+    const px=x+1.1,pz=z-.9,h=terrain.heightAt(px,pz);
+    out.ferns.push({x:px,y:h-.04,z:pz,s:.75+woodland()*.55,yaw,la:yaw,l:0,H:.05,seed:woodland()});
+   }
+  });
+ }
+
 	return out;
 
 }
@@ -651,13 +692,26 @@ export function buildGrassMask( site ) {
 	for ( let j = 1; j < res - 1; j ++ ) {
 
 		const z = t.origin + ( j + 0.5 ) * texel;
-		if ( z > 0 || z < - 950 ) continue;
 		for ( let i = 1; i < res - 1; i ++ ) {
 
 			const k = j * res + i;
 			const x = t.origin + ( i + 0.5 ) * texel;
 			if ( t.heightAt( x, z ) < 1.7 ) continue;
-			if ( site.rock( x, z ) > 0.45 ) continue;
+			const island=islandAt(x,z);
+   if(island) {
+    const edge=Math.min(1,Math.max(0,(coast(island,x,z)-island.beach)/5));
+    if(t.path[Math.floor(z-t.origin)*t.res+Math.floor(x-t.origin)]>70)continue;
+    const clearing=island.id==='first'?Math.min(1,Math.max(0,(Math.hypot(x-1,(z-516)*1.15)-3.3)/3)):1;
+    if(edge>0){
+     const patch=.5+.5*N.noise(x/8,z/8),cover=edge*clearing;
+     data[k*4]=Math.round(113*cover*(1-patch));
+     data[k*4+1]=Math.round((218+34*patch)*cover);
+     data[k*4+2]=Math.round(57*cover*patch);
+     data[k*4+3]=Math.round((127+110*patch)*cover);
+    }
+    continue;
+   }
+   if (z>0 || z< -950 || site.rock( x, z ) > 0.45 ) continue;
 			site.cover( x, z, c );
 			if ( c.bare > 0.5 ) continue;
 			// exclusions (+2 m so bilinear filtering of the texels never bleeds inside)

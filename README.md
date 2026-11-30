@@ -1,155 +1,52 @@
-# Tidewater
+# 潮崖 · 最后一盏灯
 
-An island fishing game for the browser. Cast from the pier, the beach or your own boat, fight the fish,
-sell your catch to Joe at the fish stand, and spend it on better gear at Marta's chandlery. Around it is a
-real-time tropical island and ocean: swim the reef, drive the boat out to deep water, and watch a humpback
-breach. It runs directly on WebGPU and WGSL with its own small rendering engine, no framework.
+[English README](README.en.md)
 
-**Play it:** https://dgreenheck.github.io/tidewater/
+你在初望屿的南滩醒来，身边只有一封搁浅的信。给渡船打出信号，在白墙港备齐工具，再沿海图驶向盐田、沉船和停转的灯塔。
 
-![Fishing off the pier at golden hour](docs/screenshot.jpg)
+**《潮崖》是基于 Daniel Greenheck 的 [Tidewater](https://github.com/dgreenheck/tidewater) 二次开发的第一人称浏览器群岛探险游戏。** 它沿用 Tidewater 的 WebGPU/WGSL 渲染和海洋模拟，加入了中文剧情、群岛地图、采集制作、营地建造和航海调查。游戏目前处于试玩阶段。
 
-![The beach in the late afternoon](docs/screenshot-beach.jpg)
+![《潮崖》实机短片，依次展示海港、初望屿、浅礁与黄昏海岸](docs/media/tidecliff-gameplay.gif)
 
-## Requirements
+## 游戏内容
 
-- A browser with WebGPU: a recent Chrome, Edge or Safari.
-- A capable GPU. It targets 60 fps at 2560×1267 on an Apple M5 Pro, and dynamic resolution scales
-  the render down on slower machines.
-- The first load compiles several hundred shaders, which can take a minute or more. Later visits are
-  faster because the browser caches them.
+- **航海与潜水**。驾驶小船穿过外礁，核对航标和水深，下潜探查沉船与珊瑚浅礁。
+- **采集与营地**。在林缘采木材和燧石，制作工具、修整船只、搭建营地，并为下一段航程准备水和食物。
+- **岛屿调查**。从初望屿前往白墙港、盐叶岛、南礁岛和其他外岛。追查断掉的航线，修复沿途的设备，完成自己的结局。
+- **会变化的海岸**。昼夜与潮汐随游玩推进，海雾、阵雨和暴雨会改变能见度和海况。
 
-## Features
+## 实机截图
 
-**Fishing**
-- A spinning rod and reel that cast, reel and bend under load, with the bail, rotor and crank animated.
-- Bites that depend on the water (shallows, pier, reef, bay, deep water), depth and time of day, across
-  18 Caribbean species.
-- A line-tension fight: keep the tension in the green band, ease off when the fish runs.
-- A full-screen catch card with the fish's length and weight, a fish log with records, and a cooler.
-- Joe's fish stand buys your catch; Marta's chandlery sells line, reels, rods, a bigger hold, fuel, a rebuilt
-  engine, a fish finder and deck floodlights for night fishing.
-- Walk the deck and the wheelhouse while the boat drifts; the boat burns fuel.
-- A first-play guide, contextual tips and a minimap. Progress is saved in the browser.
+| 白墙港长栈桥 | 初望屿南滩 |
+| --- | --- |
+| ![白墙港的长栈桥和远山](docs/media/whitewall-harbor.jpg) | ![初望屿南滩的木屋、礁石与林缘](docs/media/first-isle.jpg) |
+| **初望屿浅礁** | **黄昏海岸** |
+| ![阳光照过水面，落在浅礁上](docs/media/shallow-reef.jpg) | ![黄昏的海湾和林线](docs/media/dusk-coast.jpg) |
+| **南礁岛沉船** | **松脊岛吊桥** |
+| ![南礁岛近岸的沉船残骸](docs/media/south-reef-wreck.jpg) | ![松脊岛的林中吊桥](docs/media/pine-ridge-bridge.jpg) |
 
-**Ocean**
-- Four-cascade FFT ocean (Tessendorf spectra) with foam, whitecaps, wind streaks and swell.
-- Depth-aware breaking waves with peeling shoulders, whitewater, spray and foam lace.
-- A shallow-water simulation for swash running up and down the sand.
-- Boat wake and bow spray, and a whale wake.
-- Caustics on the seabed and in the water, with light shafts.
-- A split underwater/above-water view at the waterline, with water droplets on the lens after surfacing.
-- Refraction of the seabed through the surface, including behind the pier and boats.
+## 本地试玩
 
-**Sky**
-- Physically based atmosphere (Hillaire 2020) with a sun, moon and stars.
-- Volumetric cumulus and wispy cirrus with cloud shadows on the land.
-- Aerial perspective and sea haze.
-- God rays, and a lens flare with occlusion.
+需要 Node.js 22.12+（也支持 20.19.x）以及支持硬件加速 WebGPU 的浏览器，例如新版 Chrome 或 Edge。Windows 和 macOS 都可用以下命令启动本地开发服务。
 
-**World**
-- An island with a beach, hills, headlands and rocks.
-- A fishing village, a pier, and the vendors' stalls built from Poly Haven scans.
-- Realistic vendor characters (Microsoft Rocketbox) with skinned animation.
-- A coral reef with fish.
-- Palms, bananas, monstera, elephant ear, heliconia, bird of paradise, broadleaf trees, shrubs and dune
-  grass, with impostors and dithered LOD fades.
-- Beach debris.
-- Birds, crabs and marine snow.
-- A humpback whale with an escort of fish, blows, fluke dives and breaches.
-
-**Lighting and post**
-- Cascaded shadows with contact-hardening penumbrae, and screen-space contact shadows.
-- Ground bounce light.
-- GTAO ambient occlusion.
-- Temporal upscaling and sharpening.
-- Bloom, auto exposure and motion blur.
-- Night lighting from lanterns, windows and the boat, plus a flashlight that also works underwater.
-
-**Audio**
-- Positional audio from real CC0 field recordings: surf timed to each breaking wave, wind, birds, the boat
-  engine, footsteps by surface, underwater ambience, whale song, and the rod and reel (casts, the bail,
-  reeling, the drag, line snaps, splashes).
-
-## Controls
-
-| Key | Action |
-|---|---|
-| W A S D | Move |
-| Mouse | Look (click to capture the mouse, Esc to release) |
-| Shift | Sprint / boat boost |
-| Space | Jump / swim up |
-| C | Crouch / dive |
-| E | Interact: board the boat, take or leave the helm, step ashore, trade with the fish buyer or the chandlery |
-| V | Boat camera at the helm (1st / 3rd person) |
-| R | Take out / put away the fishing rod |
-| Left mouse | Hold to wind up, release to cast · strike when a fish takes the bait · hold to reel |
-| Right mouse | Reel an empty line in |
-| I or Tab | Cooler / fish hold and the fish log |
-| F | Free camera |
-| L | Flashlight |
-| T | Pause time |
-| M | Mute |
-| H | Settings panel |
-| P | Photo mode |
-| F1 or ? | All controls |
-
-### Fishing
-
-Walk the deck of the boat while it drifts, or fish from the pier and the beach. Cast, wait for the bobber
-to dip and strike when it's pulled under, then play the fish: keep the line tension in the green band,
-ease off when it runs. Different water holds different fish (the shallows, the pier, the reef, the bay and
-deep water offshore), and some bite best at dawn, dusk or night. Sell your catch to Joe at the fish stand
-on the beach by the pier, and spend it at Marta's chandlery by the boathouse: stronger line, a faster reel,
-a longer rod, a bigger fish hold, a larger fuel tank, a rebuilt engine, a fish finder and deck floodlights for
-night fishing. The boat burns diesel at the helm; fill up at the chandlery. Progress is saved in the browser.
-
-The settings panel (H) exposes the sea state, time of day, sun azimuth, clouds, haze, post-processing and
-more.
-
-## URL options
-
-Add these to the URL, for example `?fly&noAudio`:
-
-| Option | Effect |
-|---|---|
-| `fly` | Start in the free camera |
-| `noAudio` | Disable sound |
-| `noClouds` | Skip the volumetric clouds |
-| `noHaze` | Skip the haze and sun shafts |
-| `noCaustics` | Skip caustics |
-| `noVeg` | Skip vegetation |
-| `noSim` | Skip the swash (shallow-water) simulation |
-
-## Running locally
-
-```sh
-npm install
-npm run dev      # http://127.0.0.1:5189
-npm run build    # static build in dist/
+```bash
+npm ci
+npm run dev -- --port 5193 --strictPort
 ```
 
-Every push to `main` deploys to GitHub Pages through `.github/workflows/deploy.yml`.
+从浏览器打开 [127.0.0.1:5193](http://127.0.0.1:5193/)，选择「新手开局」或「剧情开局」。第一次进入会编译着色器。画质可在 **Esc → 设置** 调整。存档按浏览器和本地地址保存。
 
-## Project layout
+| 操作 | 键位 |
+| --- | --- |
+| 移动、环顾、跑步 | WASD、鼠标、Shift |
+| 互动、登船 | 点按 E |
+| 拾取、砍树、采矿 | 长按 E |
+| 跳跃或上浮、下潜 | 空格、C |
+| 海图、日志、行囊 | M、J、B |
+| 钓鱼、设置 | R、Esc |
 
-| Folder | Contents |
-|---|---|
-| `src/game/` | The fishing game: rod, bites, the fight, catch card, cooler and log, vendors and stalls, guide, minimap, HUD |
-| `src/engine/` | The rendering engine: math, scene graph and geometry, GPU resources, WGSL shader composition, materials, lighting and shadows |
-| `src/ocean/` | FFT ocean, water surface and material, shore waves, breakers, swash, wake, caustics, underwater lighting |
-| `src/sky/` | Atmosphere, clouds, sky and environment |
-| `src/world/` | Terrain, village, pier, reef, fish, vegetation, rocks, debris, wildlife, whale, boat |
-| `src/post/` | Post chain: AO, underwater composite, haze, TAAU, motion blur, bloom, lens flare, droplets |
-| `src/materials/` | Shared lighting: shadow filtering, bounce light, contact shadows, local lights, LOD fades |
-| `src/player/` | Walking, swimming, the boat and the free camera |
-| `src/audio/` | The sample-based soundscape |
-| `src/ui/` | Settings panel, loading screen and HUD |
-| `tools/` | Scripts that fetch and convert the characters, stall props and fishing sounds |
-| `test/` | Headless engine smoke test and game-logic tests (`npm test`), and HUD / loader dev pages |
+更多操作请见[试玩说明](试玩说明.md)。运行 `npm run build` 可生成静态试玩文件。
 
-## Credits and license
+## 上游与许可
 
-The code is released under the MIT license; see [LICENSE](LICENSE). Third-party assets (CC0 audio from
-Freesound, CC0 scans from Poly Haven, MIT characters from Microsoft Rocketbox, OFL / Apache fonts) and
-technique references are listed in [CREDITS.md](CREDITS.md).
+本项目以 [Tidewater 源码快照](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef) 为基础，保留上游的 [MIT 许可和版权声明](LICENSE)。第三方模型、贴图、字体和录音保留各自许可。详见[素材署名](CREDITS.md)与[浏览器版模型来源清单](public/models/tidecliff/SOURCES.json)。

@@ -155,7 +155,7 @@ export const GPU = {
 
 	_async( desc, kind ) {
 
-		const h = { pipeline: null, label: desc.label, desc, kind, failed: false };
+		const h = { pipeline: null, label: desc.label, desc, kind, error: null };
 		// started after the current task: a kernel dispatched right after it was made (a one-off bake)
 		// compiles once, synchronously, instead of twice
 		const p = Promise.resolve().then( () => {
@@ -169,8 +169,8 @@ export const GPU = {
 
 			}, ( e ) => {
 
-				h.failed = true;
-				console.error( `WebGPU: pipeline "${ desc.label }" failed: ${ e.message.split( '\n' ).slice( 0, 6 ).join( '\n' ) }` );
+				h.error = new Error( `WebGPU 管线「${ desc.label }」编译失败：${ e.message }`, { cause: e } );
+				console.error( h.error );
 
 			} );
 
@@ -183,7 +183,8 @@ export const GPU = {
 	// the pipeline now (synchronous compile when the async one has not finished)
 	ready( h ) {
 
-		if ( h.pipeline || h.failed ) return h.pipeline;
+		if ( h.pipeline ) return h.pipeline;
+		if ( h.error ) throw h.error;
 		this.syncCompiles.push( h.label );
 		h.pipeline = h.kind === 'render' ? this.device.createRenderPipeline( h.desc ) : this.device.createComputePipeline( h.desc );
 		return h.pipeline;

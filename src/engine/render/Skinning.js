@@ -152,6 +152,8 @@ function sampleChannel( ch, t, out ) {
 
 }
 
+const sharedSkinTextures = new WeakMap();
+
 export class SkinnedModel {
 
 	// gltf: result of loadGLB / parseGLB. Uses the first skin.
@@ -216,7 +218,8 @@ export class SkinnedModel {
 
 		const g = this.gltf;
 		// textures (shared between materials that use the same image)
-		const texCache = new Map();
+		let texCache = sharedSkinTextures.get( g );
+		if ( ! texCache ) sharedSkinTextures.set( g, texCache = new Map() );
 		const tex = async ( info, srgb ) => {
 
 			if ( ! info ) return null;
@@ -224,12 +227,14 @@ export class SkinnedModel {
 			const key = src + ( srgb ? 's' : 'l' );
 			if ( ! texCache.has( key ) ) {
 
-				const im = g.images[ src ];
-				const px = await decodeImage( im.bytes, im.mimeType );
-				const t = new Texture( { label: 'char' + src, width: px.width, height: px.height, format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', data: px.data, mips: true, usage: [ 'sample', 'copyDst' ], sampler: 'anisoRepeat' } );
-				t.getGPU();
-				generateMipmaps( t );
-				texCache.set( key, t );
+				texCache.set( key, ( async () => {
+					const im = g.images[ src ];
+					const px = await decodeImage( im.bytes, im.mimeType );
+					const t = new Texture( { label: 'char' + src, width: px.width, height: px.height, format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', data: px.data, mips: true, usage: [ 'sample', 'copyDst' ], sampler: 'anisoRepeat' } );
+					t.getGPU();
+					generateMipmaps( t );
+					return t;
+				} )() );
 
 			}
 
@@ -459,6 +464,15 @@ export class SkinnedModel {
 
 		}
 
+		this.applyLocalPose();
+
+	}
+
+	// Commit a pose edited in joint-local space, preserving the previous skin for motion vectors.
+	applyLocalPose( resetMotion = false ) {
+
+		if ( resetMotion ) this._first = true;
+		this._held = false;
 		const W = this.world, M = this._localM;
 		for ( const i of this.order ) {
 

@@ -2608,3 +2608,13 @@ body {
 	}
 
 }
+
+.tw-start-paths{display:flex;flex-wrap:wrap;justify-content:center;gap:14px;padding:0 14px}
+.tw-start-paths .tw-start-cta{display:grid;align-content:end;gap:3px;text-align:left;width:clamp(145px,23vw,232px);height:clamp(106px,17vh,154px);padding:15px;border:1px solid #b7c4ad88;border-radius:6px;color:#fff9e8;background:linear-gradient(0deg,#0a211ff2,transparent 100%),var(--cover) center/cover;box-shadow:0 6px 22px #001e214d;cursor:pointer}
+.tw-start-paths [data-mode=beginner]{--cover:url('/ui/fieldbook/cove.webp')}
+.tw-start-paths [data-mode=story]{--cover:url('/ui/fieldbook/hut.webp')}
+.tw-start-paths .tw-start-cta:focus-visible,.tw-start-paths .tw-start-cta:hover{outline:2px solid #f1d590;outline-offset:2px}
+.tw-start-paths strong{font-size:20px;letter-spacing:.03em}
+.tw-start-paths small{font-size:13px;font-weight:400}
+
+.tw-rail[hidden]{display:none}

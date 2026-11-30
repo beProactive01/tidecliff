@@ -1,3 +1,4 @@
+import { ComputeMips } from './ComputeMips.js';
 import { Vector4, MathUtils } from '../engine/index.js';
 import { GPU, UniformBlock, Texture, StorageBuffer, ShaderModule, ComputeKernel, GRAVITY } from '../engine/webgpu.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
@@ -530,6 +531,11 @@ ${ stages }
 		// A: 16x16 threads per 32x32 texel tile of level 0 -> levels 1..5 through workgroup memory
 		// B: one 8x8 workgroup per layer -> levels 6..8
 
+		if ( GPU.limits.maxStorageTexturesPerShaderStage < 5 ) {
+			this.mipChains = [ this.displacementTexture, this.derivativeTexture ].map( tex => new ComputeMips( tex ) );
+			return;
+		}
+
 		// threads (lx, ly) < width reduce a 2x2 block of `from` (row length 2*width) into `to`
 		const reduce = ( from, to, width, lvl, t ) => {
 
@@ -626,6 +632,10 @@ ${ reduce( 's7', null, 1, 8, t ) }
 
 			this.rowKernel.dispatch( [ N, C, 1 ], { pass } );
 			this.columnKernel.dispatch( [ N, C, 1 ], { pass } );
+			if ( this.mipChains ) {
+				for ( const chain of this.mipChains ) chain.dispatch( pass );
+				return;
+			}
 			for ( const k of this.mipKernelsA ) k.dispatch( [ N / 32, N / 32, C ], { pass } );
 			for ( const k of this.mipKernelsB ) k.dispatch( [ 1, 1, C ], { pass } );
 

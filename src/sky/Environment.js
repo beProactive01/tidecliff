@@ -242,7 +242,17 @@ fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 		+ envSH[ 4 ].rgb * 1.092548 * d.x * d.y + envSH[ 5 ].rgb * 1.092548 * d.y * d.z
 		+ envSH[ 6 ].rgb * 0.315392 * ( 3.0 * d.z * d.z - 1.0 ) + envSH[ 7 ].rgb * 1.092548 * d.x * d.z
 		+ envSH[ 8 ].rgb * 0.546274 * ( d.x * d.x - d.y * d.y );
-	return max( e, vec3f( 0.0 ) ) * frame.envIntensity;
+	// The sky probe can be almost black beneath a night cloud layer. Keep some
+	// diffuse skylight on the trail; lower-facing surfaces still receive less.
+	let skyView = 0.40 + 0.60 * sat( N.y * 0.5 + 0.5 );
+	let nightFill = vec3f( 0.14, 0.18, 0.23 ) * ( frame.night * skyView );
+	// A broad, lateral sky lobe keeps folds readable on the side facing away from the low sun.
+	let y = frame.sunDir.y;
+	let dusk = smoothstep( -0.075, 0.06, y ) * ( 1.0 - smoothstep( 0.18, 0.65, y ) ) * ( 1.0 - frame.night );
+	let skyLobe = normalize( vec3f( frame.sunDir.z, 0.62, -frame.sunDir.x ) );
+	let sideLight = 0.43 + 0.77 * sat( dot( N, skyLobe ) );
+	let duskFill = vec3f( 0.24, 0.245, 0.32 ) * ( dusk * skyView * sideLight );
+	return ( max( e, nightFill ) + duskFill ) * frame.envIntensity;
 }
 `,
 		} ) );

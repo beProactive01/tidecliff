@@ -14,6 +14,8 @@ if ( /[?&]bench\b/.test( location.search ) ) {
 
 const ui = new UI();
 const app = new App();
+ui.allowDebugPanel = app.qs.has('bench') || app.qs.has('debug');
+ui.rail.hidden = !ui.allowDebugPanel;
 window.__ui = ui;
 
 app.init( ( p, text, until ) => ui.setLoading( p, text, until ) ).then( async () => {
@@ -32,12 +34,14 @@ app.init( ( p, text, until ) => ui.setLoading( p, text, until ) ).then( async ()
 		if ( app.qs.has( 'shots' ) ) window.__job = window.__bench.shots( app.qs.get( 'shots' ).split( ',' ), { tag: app.qs.get( 'tag' ) || 'shot', dt: Number( app.qs.get( 'dt' ) ) || 0, seq: Number( app.qs.get( 'seq' ) ) || 1, every: Number( app.qs.get( 'every' ) ) || 1 } );
 
 	} else app.start();
-	ui.showStartOverlay( () => {
+	ui.showStartOverlay( mode => {
 
-		app.input.requestLock();
+		document.body.classList.add('tc-playing');
+		ui.togglePanel(false);app.expedition.begin(mode);
+		if(!matchMedia('(pointer:coarse)').matches)app.input.requestLock();
 		if ( app.audio ) app.audio.resume();
 
-	} );
+	}, app.expedition.savedModes() );
 
 } ).catch( ( e ) => {
 

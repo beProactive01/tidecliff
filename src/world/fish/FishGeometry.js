@@ -526,7 +526,11 @@ function caudalFin( M, S, o ) {
 		const s = - 1 + 2 * k / ( R - 1 ); // -1 lower lobe .. 1 upper lobe
 		const a = Math.abs( s );
 		let y, len;
-		if ( C.shape === 'rounded' ) {
+		if ( C.shape === 'heterocercal' ) {
+   y = span * s * ( s < 0 ? .63 : 1.27 );
+   len = C.len * lerp( C.fork, s < 0 ? .56 : 1, a );
+
+  } else if ( C.shape === 'rounded' ) {
 
 			y = span * s * 0.95;
 			len = C.len * ( 1 - 0.3 * s * s );

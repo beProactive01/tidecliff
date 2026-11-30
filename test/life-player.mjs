@@ -8,6 +8,8 @@ import { TerrainData } from '../src/world/TerrainData.js';
 import { WORLD } from '../src/world/WorldLayout.js';
 import { Player } from '../src/player/Player.js';
 import { BoatController } from '../src/player/BoatController.js';
+import { HullLines } from '../src/world/boat/HullLines.js';
+import { HOUSE } from '../src/world/boat/Wheelhouse.js';
 import { FlyCamera } from '../src/player/FlyCamera.js';
 
 let fails = 0;
@@ -74,7 +76,7 @@ for ( let i = 0; i < 5; i ++ ) for ( let j = 0; j < 3; j ++ ) hullSamples.push( 
 const volume = hullSamples.reduce( ( a, s ) => a + s.area * - s.position.y, 0 );
 const calls = { throttle: 0, steer: 0, rpm: 0 };
 const model = {
-	group: new E.Group(),
+	group: new E.Group(), lines: new HullLines(), colliders: [],
 	hullSamples,
 	hydro: { suggestedMass: Math.round( 1025 * volume ), centerOfMass: new E.Vector3( 0, 0.3, - 0.2 ), centerOfBuoyancy: new E.Vector3( 0, - 0.11, - 0.2 ), inertia: new E.Vector3( 14600, 15700, 3500 ) },
 	helmEye: new E.Vector3( 0.4, 1.85, 0.3 ),
@@ -167,6 +169,10 @@ run( 0.1 );
 check( player.nearBoat(), 'boat: near the board point' );
 input.press( 'KeyE' );
 run( dt );
+check( player.mode === 'deck' && !boat.driven, 'boat: stepped onto deck' );
+player.deckPos.set(HOUSE.helmX, model.lines.deckY, HOUSE.seatZ);
+input.press('KeyE');
+run(dt);
 check( player.mode === 'boat' && boat.driven && ! boat.moored, `boat: boarded (mode ${ player.mode })` );
 
 // ---- drive: full ahead, then a turn
@@ -199,6 +205,9 @@ check( player.camMode === 'first' && camera.position.distanceTo( boat.toWorld( m
 run( 15 );
 input.press( 'KeyE' );
 run( 1 );
+check(player.mode==='deck'&&!boat.driven, 'boat: stood up from helm');
+player.deckPos.copy(model.exitPoints[0]);
+input.press('KeyE');run(dt);
 check( player.mode === 'swim' || player.mode === 'walk', `boat: left the boat (mode ${ player.mode })` );
 check( ! boat.driven && finite( player.position ), 'boat: no longer driven' );
 run( 5 );

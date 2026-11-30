@@ -13,7 +13,7 @@ import { SceneLighting } from './SceneLighting.js';
 // Bake (compute, only when the key light moves): a 512^2 map over the terrain domain (4 m texels,
 // aligned with the terrain sun shadow map) of the light the ground reflects per unit of sun
 // irradiance: albedo (sand / grass / forest / rock from the terrain masks, the sea as the seabed seen
-// through the water column) x cos(sun, ground normal) x heightfield sun shadow, minus what the
+// through the water column) x cos(sun, ground normal) x hill and canopy visibility, minus what the
 // environment map's own ground (the atmosphere's dark planet surface) already gives, then blurred
 // (binomial 5x5, ~4 m). Alpha: height of the bouncing surface (ground or sea level).
 //
@@ -33,7 +33,7 @@ const ENV_GROUND = 0.08;
 
 const params = new UniformBlock( 'GroundBounceParams', {
 	sun: [ 'vec3f', new Vector3( 0, 1, 0 ) ],
-	strength: [ 'f32', 1 ],
+	strength: [ 'f32', 1.17 ],
 	ready: [ 'f32', 0 ],
 }, { label: 'groundBounce' } );
 
@@ -98,7 +98,9 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	// heightfield sun shadow at the ground (same filtering as terrainSunShadowAt)
 	let top = max( h, frame.seaLevel );
 	let vis = terrainSunShadowAt( vec3f( xz.x, top, xz.y ) );
-	let E = max( dot( nSurf, L ), 0.0 ) * vis * smoothstep( -0.02, 0.05, L.y );
+	let canopy = terrainCanopyShadow( xz );
+	let treeVis = 1.0 - max( canopy.x * 0.85, canopy.y * 0.48 ) * terrainParams.canopyBaked * ( 1.0 - wet );
+	let E = max( dot( nSurf, L ), 0.0 ) * vis * treeVis * smoothstep( -0.02, 0.05, L.y );
 	let o = max( albedo * E - ${ ENV_GROUND } * max( L.y, 0.0 ), vec3f( 0.0 ) );
 	textureStore( gbRawOut, vec2u( gid.xy ), vec4f( o, top ) );
 }
@@ -122,7 +124,7 @@ ${ taps }	textureStore( gbMapOut, vec2u( gid.xy ), sum );
 `,
 	} );
 
-	// re-bake whenever the terrain's sun shadow is re-baked (the key light moved)
+	// Re-bake after light changes or tree removal, like the terrain's shadow maps.
 	const bake = () => {
 
 		uSun.value.copy( G.sunDir.value );

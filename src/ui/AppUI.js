@@ -3,13 +3,7 @@ import { UI } from './UI.js';
 import { G } from '../core/Globals.js';
 import { GroundBounce } from '../materials/GroundBounce.js';
 
-// Binds the Tidewater UI (panel + HUD) to the running app.
-const SEA = {
-	Calm: { wind: 3.5, fetch: 40, chop: 0.75, swell: 0.28, surf: 0.18, period: 11, whitecaps: 0.2 },
-	Breezy: { wind: 7, fetch: 120, chop: 0.9, swell: 0.48, surf: 0.34, period: 9, whitecaps: 0.5 },
-	Choppy: { wind: 12, fetch: 300, chop: 1.05, swell: 0.68, surf: 0.56, period: 8.5, whitecaps: 0.75 },
-	Storm: { wind: 20, fetch: 900, chop: 1.2, swell: 1.0, surf: 0.9, period: 12, whitecaps: 1 },
-};
+import { seaConditions as SEA } from '../expedition/Weather.js';
 
 export class AppUI {
 
@@ -88,19 +82,23 @@ export class AppUI {
 		// ---------------------------------------------------------------- Ocean
 		const ocean = ui.addTab( 'ocean', 'Ocean', 'ocean' );
 		const sea = ocean.addFolder( 'Sea state', { icon: 'wind' } );
+		this.setConditions = k => {
+			const p = typeof k === 'string' ? SEA[ k ] : k;
+			const {wind,fetch,chop,swell,surf,period,whitecaps:foam}=p;
+			Object.assign( s, {wind,fetch,chop,swell,surf,period,whitecaps:foam} );
+			spectrum();
+			whitecaps();
+			fft.choppiness.value = s.chop;
+			shore.amplitude.value = s.surf;
+			shore.period.value = s.period;
+		};
 		sea.addPresets( {
 			label: 'Conditions', active: 'Breezy',
 			presets: Object.keys( SEA ).map( ( k ) => ( {
 				label: k, icon: k.toLowerCase(),
 				apply: () => {
 
-					const p = SEA[ k ];
-					Object.assign( s, p );
-					spectrum();
-					whitecaps();
-					fft.choppiness.value = s.chop;
-					shore.amplitude.value = s.surf;
-					shore.period.value = s.period;
+					this.setConditions(k);
 
 				},
 			} ) ),
@@ -194,7 +192,7 @@ export class AppUI {
 			app.camera.updateProjectionMatrix();
 
 		} } );
-		view.addButton( { label: 'Free camera (F)', icon: 'camera', onClick: () => app.setFreeCam( ! app.freeCam ) } );
+		if(app.qs.has('bench')) view.addButton( { label: 'Free camera (F)', icon: 'camera', onClick: () => app.setFreeCam( ! app.freeCam ) } );
 
 		// ---------------------------------------------------------------- Effects
 		const fx = ui.addTab( 'effects', 'Effects', 'effects' );
@@ -264,11 +262,11 @@ export class AppUI {
 
 		}
 
-		const mode = p.mode === 'boat' ? `Boat · ${ p.camMode === 'first' ? '1st' : '3rd' } person`
-			: p.mode === 'deck' ? 'On deck'
-			: p.mode === 'swim' ? ( app.camera.position.y < ( app.cameraWaterHeight ?? 0 ) - 0.3 ? 'Diving' : 'Swimming' ) : 'Walking';
+		const mode = p.mode === 'boat' ? `掌舵 · ${ p.camMode === 'first' ? '第一' : '第三' }人称`
+			: p.mode === 'deck' ? '甲板'
+			: p.mode === 'swim' ? ( app.camera.position.y < ( app.cameraWaterHeight ?? 0 ) - 0.3 ? '潜水' : '游泳' ) : '步行';
 		ui.setMode( mode );
-		if ( p.prompt ) ui.setPrompt( p.prompt.key, p.prompt.text );
+		if ( p.prompt ) ui.setPrompt( p.prompt.key === 'LMB' ? '左键' : p.prompt.key === 'RMB' ? '右键' : p.prompt.key, p.prompt.text );
 		else ui.setPrompt( null );
 
 		const b = app.boatCtl;

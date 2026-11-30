@@ -60,6 +60,14 @@ export class WhaleWater {
 	update( whale, dt, spray ) {
 
 		const b = whale.brain;
+		if ( this.source !== b ) {
+			this.source = b;
+			this.events.length = 0;
+			this.foamTimer = 0;
+			this.slickDone = false;
+			this.breaches = b.breaches;
+			this.splashes = b.splashes;
+		}
 		const d = b.water - b.position.y; // depth of the root below the surface
 		const breaking = b.state === 'surface' && d < 1.6;
 		if ( breaking ) {

@@ -418,7 +418,7 @@ export class MeshRenderer {
 
 		};
 
-		scene.updateMatrixWorld();
+		if ( scene !== this.preparedScene ) scene.updateMatrixWorld();
 		visit( scene );
 		opaque.sort( ( a, b ) => a.renderOrder - b.renderOrder || a.pipeKey - b.pipeKey || a.z - b.z );
 		transparent.sort( ( a, b ) => a.renderOrder - b.renderOrder || b.z - a.z );

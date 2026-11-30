@@ -21,8 +21,8 @@ import { canopyModule } from './VegMaterials.js';
 
 export const OCT_N = 6; // frames per side
 const BLEND_DIST = 100; // m: three-frame blending within, nearest frame beyond
-const THIN = [ 140, 320 ]; // m: distance range over which the forest is thinned
-const THIN_FRACTION = 0.5; // share of the crowns removed at the far end
+const THIN = [ 680, 1800 ]; // m: distance range over which the forest is thinned
+const THIN_FRACTION = 0.10; // share of the crowns removed at the far end
 const SHRUB_MAX = 180; // m: shrub impostors are dropped beyond (too small to matter)
 const FRAME_PX = 128;
 
@@ -282,14 +282,21 @@ ${ common }
 	// cross-fade from the near geometry (incoming level of the band around nearDist)
 	let nd = ${ nearDist( 'g1Flag' ) };
 	let fade = smoothstep( nd * ( 1.0 - VEG_LOD_BAND / 2.0 ), nd * ( 1.0 + VEG_LOD_BAND / 2.0 ), length( vegParams.camPos - base ) );
-	if ( ! ( vA.w > 0.42 && bayer4( in.pixel ) < fade ) ) { discard; }
+ // Preserve coarse crown coverage as twig detail becomes subpixel.
+ let crownDistance = length( vegParams.camPos - base );
+ let edgeCutoff = mix( 0.42, 0.31, smoothstep( 135.0, 720.0, crownDistance ) );
+ if ( ! ( vA.w > edgeCutoff && bayer4( in.pixel ) < fade ) ) { discard; }
 
 	let cov = max( vA.w, 1e-3 );
 	let bright = vA.x / cov; let leaf = vA.y / cov; let cr = vA.z / cov;
 	// exposure (baked crown AO): the inside and underside of the crown in deep shade
 	let ex = vB.w / cov;
 	let albedo = ${ colorOf( { seed: 'iDat.w', cr: 'cr', leaf: 'leaf', bright: 'bright', isGroup1: 'g1Flag' } ) } * mix( 0.26, 1.0, ex * ex ) * ( bright * 0.6 + 0.7 );
-	s.albedo = albedo;
+ let distant = smoothstep( 125.0, 820.0, crownDistance );
+ let hillsideTint = mix( vec3f( 0.79, 0.98, 1.14 ), vec3f( 1.08, 1.04, 0.88 ),
+     smoothstep( 0.21, 0.79, 0.50 + 0.22 * sin( base.x * 0.031 + base.z * 0.012 )
+      + 0.13 * sin( base.y * 0.19 + base.z * 0.053 ) ) );
+ s.albedo = mix( albedo, hillsideTint * ( albedo * 0.89 + vec3f( 0.005, 0.009, 0.004 ) ), distant );
 	// B is written where A has coverage: un-premultiply the filtered edges by A's coverage
 	let nl = vB.xyz / max( vA.w, 1e-3 ) * 2.0 - 1.0;
 	// local -> world: inverse-transpose of the stretch, then the yaw rotation

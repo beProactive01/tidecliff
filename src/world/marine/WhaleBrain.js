@@ -22,12 +22,12 @@ const _p = new THREE.Vector3();
 
 export class WhaleBrain {
 
-	constructor( { terrain, query = null, seed = 1 } ) {
+	constructor( { terrain, query = null, seed = 1, route = ROUTE, queryName = 'whale' } ) {
 
 		this.terrain = terrain;
 		this.query = query;
 		this.rand = mulberry( seed );
-		this._buildRoute();
+		this._buildRoute(route);
 		this.u = this.length * ( SURFACE_AT - 0.06 ); // start just before the surfacing zone
 		this.position = new THREE.Vector3();
 		this.quaternion = new THREE.Quaternion();
@@ -74,16 +74,16 @@ export class WhaleBrain {
 		this.seq = null;
 		this.state = 'cruise';
 		this.lastWrap = false;
-		if ( query ) this.slot = query.allocate( 'whale', 1 );
+		if ( query ) this.slot = query.allocate( queryName, 1 );
 		this._place( 0 );
 		// seed the history with a straight run-in
 		for ( let i = 60; i >= 0; i -- ) this._record( - i * 0.4 );
 
 	}
 
-	_buildRoute() {
+	_buildRoute(route) {
 
-		const pts = ROUTE.map( ( p ) => new THREE.Vector3( p[ 0 ], 0, p[ 1 ] ) );
+		const pts = route.map( ( p ) => new THREE.Vector3( p[ 0 ], 0, p[ 1 ] ) );
 		const curve = new THREE.CatmullRomCurve3( pts, true, 'centripetal', 0.5 );
 		curve.arcLengthDivisions = 4000;
 		this.length = curve.getLength();

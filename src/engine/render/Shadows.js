@@ -121,18 +121,23 @@ export class SunShadows {
 	}
 
 	// Decide which cascades re-render this frame and fit them. Returns the list of indices.
-	update( camera, sunDir ) {
+	update( camera, sunDir, precompiling = false ) {
 
 		this.frame ++;
 		ShadowUniforms.fields.enabled.value = this.enabled && sunDir.y > - 0.05 ? 1 : 0;
-		if ( ! this.enabled ) return [];
+		if ( !precompiling && ! ShadowUniforms.fields.enabled.value ) {
+			for ( const cascade of this.cascades ) cascade.dirty = true;
+			return [];
+		}
 		camera.updateMatrixWorld();
-		const sunMoved = this.lastSun.angleTo( sunDir ) > 1e-4;
+		// Small daylight increments follow each cascade’s normal update period.
+		// A manual time jump still refreshes the entire set in the same frame.
+		const sunMoved = this.lastSun.angleTo( sunDir ) > 0.008;
 		this.lastSun.copy( sunDir );
 		const out = [];
 		for ( let i = 0; i < this.count; i ++ ) {
 
-			if ( sunMoved || this.cascades[ i ].dirty || ( this.frame + i ) % this.periods[ i ] === 0 ) {
+			if ( precompiling || sunMoved || this.cascades[ i ].dirty || ( this.frame + i ) % this.periods[ i ] === 0 ) {
 
 				this._fit( i, camera, sunDir );
 				this.cascades[ i ].dirty = false;

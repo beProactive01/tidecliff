@@ -1,3 +1,4 @@
+import { Expedition } from './expedition/Expedition.js';
 import { Vector3, Euler, Color, MathUtils, Mesh } from './engine/index.js';
 import { GPU } from './engine/gpu/GPU.js';
 import { SunShadows } from './engine/render/Shadows.js';
@@ -50,11 +51,13 @@ import { Spray } from './fx/Spray.js';
 import { SeaDetail } from './ocean/SeaDetail.js';
 import { MarineSnow } from './fx/MarineSnow.js';
 import { AirMotes } from './fx/AirMotes.js';
+import { Rain } from './fx/Rain.js';
 
 import { Underwater, LENS_REACH } from './post/Underwater.js';
 import { PostFX } from './post/PostFX.js';
 import { AirHaze } from './post/AirHaze.js';
 import { FlyCamera } from './player/FlyCamera.js';
+import { FirstPersonBody } from './player/FirstPersonBody.js';
 import { Player } from './player/Player.js';
 import { Game } from './game/Game.js';
 import { STAND } from './game/FishStand.js';
@@ -73,9 +76,9 @@ export class App {
 	constructor() {
 
 		this.settings = {
-			timeOfDay: 16.2,
+			timeOfDay: 10.35,
 			sunAzimuth: 0, // degrees: turns the sun's daily path about the vertical
-			timeSpeed: 0, // hours per real second
+			timeSpeed: 1/60, // hours per real second
 			exposure: 0.55,
 			renderScale: 1, // internal resolution (the temporal upscaler reconstructs the output), Performance tab
 		};
@@ -150,7 +153,7 @@ export class App {
 
 		await progress( 0.19, 'Rolling in the swell…' );
 		this.shoreField = computeShoreField( this.terrainData, { res: 512, swellDir: [ WORLD.swellDir.x, WORLD.swellDir.y ] } );
-		this.terrainGPU = new TerrainGPU( this.terrainData, this.shoreField );
+		this.terrainGPU = new TerrainGPU( this.terrainData, this.shoreField, this.vegetation );
 		// terrain and rocks apply the heightfield sun shadow (long hill shadows) in their own lighting
 		this.terrain = new Terrain( { scene, terrainData: this.terrainData, terrainGPU: this.terrainGPU, renderer } );
 		this.rocks = new Rocks( { scene, terrain: this.terrain, village: this.village, colliders: this.colliders } );
@@ -227,7 +230,13 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.sceneRenderer = new SceneRenderer( engine.meshRenderer, scene, camera );
 		// the water's refraction source: the scene below the water only, half resolution
 		this.refraction = new RefractionPass( { meshRenderer: engine.meshRenderer, scene, camera, sceneRenderer: this.sceneRenderer, scale: 0.5 } );
-		this.sceneRenderer.onBeforeWater = () => this.refraction.render( G.seaLevel.value );
+		this.sceneRenderer.onBeforeWater = () => {
+			// The underside samples the opaque scene and sky directly. Keep the full
+			// refraction pass near the waterline where individual wave faces can flip.
+			const sea = G.seaLevel.value;
+			const deep = this.query.cpuValid && this.camera.position.y < Math.min( sea, this.cameraWaterHeight ) - 4;
+			if ( !deep || engine.meshRenderer.precompiling ) this.refraction.render( sea );
+		};
 		if ( this.sky.background ) this.sceneRenderer.background = this.sky.background;
 		// lanterns, lamp posts, path lights, lit windows, the boat's cabin / navigation lights and the
 		// flashlight (L): nearest few packed into one small uniform array each frame
@@ -244,7 +253,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// the sea is not drawn inside the boat (its hull volume masks the surface)
 		this.sceneRenderer.addHullMask( this.boat.createHullVolumeGeometry(), this.boat.group );
 		this.waterMaterial = new WaterMaterial( {
-			surface: this.surface, sky: this.sky, sceneCopy: this.sceneRenderer.opaqueCopy, sceneDepthHalf: this.sceneRenderer.opaqueDepthHalf.texture, refraction: this.refraction,
+			surface: this.surface, sky: this.sky, environment: this.environment, sceneCopy: this.sceneRenderer.opaqueCopy, sceneDepthHalf: this.sceneRenderer.opaqueDepthHalf.texture, refraction: this.refraction,
 			hullMask: this.sceneRenderer.hullMaskRT.texture, hullMaskActive: this.sceneRenderer.hullMaskActive,
 		} );
 		this.waterMaterial.clouds = this.clouds;
@@ -288,6 +297,8 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// dust, pollen, salt aerosol, seed fluff and gnats drifting around the camera
 		this.airMotes = new AirMotes( { terrain: this.terrainGPU, clouds: this.clouds, csm: this.csm, reversedDepth: true } );
 		scene.add( this.airMotes.mesh );
+		this.rain = new Rain( this.terrainGPU );
+		scene.add( this.rain.mesh );
 		this.boatCtl = new BoatController( { model: this.boat, query: this.query, terrain: this.terrainData, colliders: this.colliders } );
 		this.boatSpray = new BoatSpray( { boat: this.boatCtl, spray: this.spray } );
 		// humpback cruising the deep water around the island (model fetched from public/models/whale)
@@ -341,6 +352,8 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.player.audio = this.audio;
 		// the fishing game (rod, bites, catch, cooler, fish stand)
 		this.game = new Game( this );
+		this.expedition = new Expedition(this);
+		[ this.firstPersonBody ] = await Promise.all( [ FirstPersonBody.create( this.scene ), this.expedition.init() ] );
 		// the lanterns at Joe's fish stand and Marta's chandlery (lit from dusk like the village lamps);
 		// positions are in each stall's frame (x right, z toward the customer), turned by its yaw
 		for ( const [ s, lx, ly, lz ] of [ [ STAND, - 0.9, 1.85, 0.1 ], [ CHANDLERY, - 0.75, 1.58, - 1.45 ] ] ) {
@@ -467,10 +480,10 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		const horizonFade = MathUtils.smoothstep( sunTrue.y, - 0.03, 0.02 );
 		let c;
 		if ( sunUp ) c = new Color( T[ 0 ], T[ 1 ], T[ 2 ] ).multiplyScalar( SUN_ILLUMINANCE * horizonFade );
-		else c = new Color( 0.6, 0.7, 1.0 ).multiplyScalar( 0.12 * G.night.value );
+		else c = new Color( 0.6, 0.7, 1.0 ).multiplyScalar( 0.30 * G.night.value );
 		G.sunColor.value.copy( c );
 		const irr = a.skyIrradiance;
-		const nightAmb = 0.012 * G.night.value;
+		const nightAmb = 0.019 * G.night.value;
 		G.skyIrradiance.value.setRGB( irr[ 0 ] + nightAmb * 0.6, irr[ 1 ] + nightAmb * 0.7, irr[ 2 ] + nightAmb );
 		G.horizonColor.value.setRGB( a.horizon[ 0 ], a.horizon[ 1 ], a.horizon[ 2 ] );
 
@@ -480,7 +493,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 	toggleTime() {
 
 		const s = this.settings;
-		if ( s.timeSpeed !== 0 ) {
+		if ( s.timeSpeed !== 0 && this.expedition?.active && !this.expedition.book.tab ) {
 
 			this._timeSpeed = s.timeSpeed;
 			s.timeSpeed = 0;
@@ -555,7 +568,16 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 
 	start() {
 
-		this.engine.start( ( dt, t ) => this.frame( dt, t ) );
+		let titleElapsed = 0;
+  this.engine.start( ( dt, t ) => {
+   if (!this.expedition.active) {
+    titleElapsed += dt;
+    if (titleElapsed < 1/12) return;
+    dt = titleElapsed;
+    titleElapsed = 0;
+   }
+   this.frame(dt,t);
+  } );
 
 	}
 
@@ -603,21 +625,28 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.updateFPS( dt );
 		G.dt.value = dt;
 		G.time.value += dt;
-		if ( s.timeSpeed !== 0 ) s.timeOfDay = ( s.timeOfDay + dt * s.timeSpeed + 24 ) % 24;
+		if ( s.timeSpeed !== 0 && this.expedition?.active && !this.expedition.book.tab ) s.timeOfDay = ( s.timeOfDay + dt * s.timeSpeed + 24 ) % 24;
 
 		// ---- player / boat (boat physics first so the cameras follow this frame's pose)
-		if ( this.input.hit( 'KeyF' ) ) this.setFreeCam( ! this.freeCam );
+		this.expedition?.before(dt);
+		if ( this.qs.has('bench') && this.input.hit( 'KeyF' ) ) this.setFreeCam( ! this.freeCam );
 		if ( this.input.hit( 'KeyT' ) ) this.toggleTime();
 		if ( this.input.hit( 'KeyL' ) ) {
 
-			const on = this.localLights.toggleFlashlight();
-			if ( this.ui ) this.ui.ui.toast( on ? 'Flashlight on' : 'Flashlight off' );
+			const g=this.expedition;
+   if(this.localLights.flashlight.on){this.localLights.toggleFlashlight(false);g.book.feedback('提灯已熄灭。');}
+   else if(g.state.lampUntil>g.state.clock){this.localLights.toggleFlashlight(true);}
+   else g.book.feedback(g.use(g.state.bag.lantern?'lantern':'torch'));
 
 		}
 
-		if ( this.input.hit( 'KeyM' ) && this.audio ) {
+		if ( this.input.hit( 'KeyU' ) && this.audio ) {
 
 			this.audio.setMuted( ! this.audio.muted );
+			if ( this.expedition.active ) {
+				this.expedition.state.options.muted = this.audio.muted;
+				this.expedition.save();
+			}
 			if ( this.ui ) this.ui.ui.toast( this.audio.muted ? 'Sound off' : 'Sound on' );
 
 		}
@@ -627,6 +656,8 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		if ( this.freeCam ) this.fly.update( dt );
 		else this.player.update( dt );
 		this.game.update( dt );
+		this.firstPersonBody.update( this, dt );
+		this.expedition.book.overlay.follow();
 		this.updateSun();
 
 		this.atmosphere.update( dt, this.camera.position.y );
@@ -652,6 +683,9 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// drawn while any part of the view can be under water (the specks above the surface are dropped)
 		this.marineSnow.update( this.camera, this.camera.position.y < ( this.cameraWaterHeight ?? 0 ) + LENS_REACH );
 		this.airMotes.update( dt, this.camera, this.cameraWaterHeight ?? 0 );
+		const conditions = this.expedition.sea.conditions;
+		const sheltered = ! this.freeCam && this.expedition.rainSheltered;
+		this.rain.update( dt, sheltered ? 0 : conditions.rain, this.camera.position.y > ( this.cameraWaterHeight ?? 0 ) );
 		if ( this.shoreSim ) this.shoreSim.update();
 		this.underwaterLighting.update( this.camera );
 		this.breakers.update( this.camera );
@@ -664,7 +698,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.terrain.update( this.camera );
 		this.rocks.update( this.camera );
 		this.debris.update( this.camera );
-		this.reef.update( dt, this.camera.position );
+		this.reef.update( dt, this.camera.position, this.camera );
 		this.village.update( dt );
 		if ( this.vegetation ) this.vegetation.update( dt, this.camera );
 		if ( this.whale ) this.whale.update( dt, this.camera );
@@ -687,8 +721,17 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// uniforms (setFrameCamera); shadows then render with this frame's sun and camera
 		this.post.beginFrame();
 		this.underwater.updateCamera( this.camera );
-		this.shadows.render( this.scene, this.engine.meshRenderer, this.shadows.update( this.camera, G.sunDir.value ) );
-		this.sceneRenderer.render();
+		// All passes use the same post-simulation transforms. Separate scenes such as
+		// the hull mask and off-screen portraits still update their own matrices.
+		const mr = this.engine.meshRenderer;
+		this.scene.updateMatrixWorld();
+		mr.preparedScene = this.scene;
+		try {
+			this.shadows.render( this.scene, mr, this.shadows.update( this.camera, G.sunDir.value, mr.precompiling ) );
+			this.sceneRenderer.render();
+		} finally {
+			mr.preparedScene = null;
+		}
 		if ( this.post.flare ) this.post.flare.kernel.dispatch( 1 );
 		this.post.render();
 		this.post.endFrame();

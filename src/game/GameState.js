@@ -11,6 +11,7 @@ export class GameState {
 	constructor( storage = safeStorage() ) {
 
 		this.storage = storage;
+		this.storageKey = SAVE_KEY;
 		this.money = 0;
 		this.inventory = []; // { id, species, kg, cm, value, caughtAt (game hours), record }
 		this.log = {}; // species -> { count, bestKg, bestCm }
@@ -213,7 +214,7 @@ export class GameState {
 		if ( ! this.storage ) return;
 		try {
 
-			this.storage.setItem( SAVE_KEY, JSON.stringify( this.toJSON() ) );
+			this.storage.setItem( this.storageKey, JSON.stringify( this.toJSON() ) );
 
 		} catch ( e ) { /* storage full or blocked: keep playing */ }
 
@@ -224,7 +225,7 @@ export class GameState {
 		if ( ! this.storage ) return false;
 		try {
 
-			const raw = this.storage.getItem( SAVE_KEY );
+			const raw = this.storage.getItem( this.storageKey );
 			return raw ? this.fromJSON( JSON.parse( raw ) ) : false;
 
 		} catch ( e ) {

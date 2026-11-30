@@ -66,7 +66,7 @@ export class Sky {
 		const deps = [ commonModule, this.atmosphere.module ];
 		if ( clouds ) deps.push( clouds.module );
 		const composite = ( sampler ) => clouds
-			? `let c = ${ sampler }( dir );\n\treturn base * c.a + c.rgb;`
+			? `let c = ${ sampler }( dir );\n\treturn base * c.a + skyCloudPalette( c );`
 			: 'return base;';
 
 		return new ShaderModule( {
@@ -151,13 +151,29 @@ fn skyMoonSky( dir: vec3f ) -> vec3f {
 	let aureole = exp( ang * -14.0 ) * 2.4 + exp( ang * -2.5 ) * 0.9;
 	let grad = mix( 1.7, 1.0, sat( dir.y * 3.0 ) );
 	let up = smoothstep( -0.05, 0.15, skyParams.moonDir.y );
-	return vec3f( 0.005, 0.0068, 0.0105 ) * ( grad + aureole ) * frame.night * up;
+	return vec3f( 0.011, 0.015, 0.023 ) * ( grad + aureole ) * frame.night * up;
 }
 
 // Everything behind the clouds except the sun and moon disks. The night terms are only
 // evaluated at night (uniform branch).
+fn skyDuskWeight() -> f32 {
+	let y = atmosphereParams.sunDir.y;
+	return smoothstep( -0.17, -0.055, y ) * ( 1.0 - smoothstep( 0.11, 0.52, y ) );
+}
+
+fn skyCloudPalette( cloud: vec4f ) -> vec3f {
+	let strength = skyDuskWeight();
+	let bright = smoothstep( 0.18, 1.05, luminance( cloud.rgb ) / max( 1.0 - cloud.a, 0.01 ) );
+	let tint = mix( vec3f( 1.12, 0.84, 1.38 ), vec3f( 1.24, 0.88, 1.17 ), bright );
+	return cloud.rgb * mix( vec3f( 1.0 ), tint, strength );
+}
+
 fn skyBackground( dir: vec3f, starK: f32 ) -> vec3f {
 	var L = atmosphereSkyLuminance( dir );
+	let lowSky = 1.0 - smoothstep( 0.05, 0.47, dir.y );
+	let facingSun = dot( dir, atmosphereParams.sunDir ) * 0.5 + 0.5;
+	let duskTint = mix( vec3f( 0.97, 0.86, 1.34 ), vec3f( 1.39, 0.86, 1.15 ), lowSky * facingSun );
+	L *= mix( vec3f( 1.0 ), duskTint, skyDuskWeight() * smoothstep( -0.12, 0.015, dir.y ) );
 	if ( skyParams.starIntensity > 0.001 ) {
 		L += skyMoonSky( dir ) + skyStars( dir ) * starK;
 	}
@@ -193,7 +209,7 @@ fn skyViewRadiance( dir: vec3f ) -> vec3f {
 	let base = skyBackground( dir, 1.0 ) + skyMoon( dir );
 	let sun = skySunDisk( dir );
 	${ clouds ? `let c = cloudsSampleView( dir );
-	return base * c.a + sun * cloudsSunTransmittance( c.a ) + c.rgb;` : 'return base + sun;' }
+	return base * c.a + sun * cloudsSunTransmittance( c.a ) + skyCloudPalette( c );` : 'return base + sun;' }
 }
 `,
 		} );

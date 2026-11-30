@@ -26,6 +26,12 @@ import { loadTexture } from './WhaleTextures.js';
 const K = 40; // spine frames
 const LOD_DIST = [ 48, 170 ]; // m: lod0 -> lod1 -> lod2
 const MAX_DIST = 1800;
+// Separate feeding grounds beyond Pine Ridge and Black Cape. Each whale keeps
+// its own route and breathing cycle. Only the local whale needs a skinned rig.
+const OFFSHORE_ROUTES = [
+	[[1806,-845],[1840,-836],[1890,-870],[1954,-898],[2015,-934],[2002,-975],[1935,-973],[1856,-913]],
+	[[-1580,-1104],[-1643,-1119],[-1710,-1174],[-1793,-1224],[-1844,-1281],[-1788,-1310],[-1691,-1250],[-1618,-1173]]
+];
 
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
@@ -48,6 +54,9 @@ export class Whale {
 		this.group = new THREE.Group();
 		this.group.name = 'Whale';
 		this.brain = new WhaleBrain( { terrain, query } );
+		this.pods = [ this.brain, ...OFFSHORE_ROUTES.map( ( route, i ) =>
+			new WhaleBrain( { terrain, query, route, seed: 17 + i * 31, queryName: 'offshore-whale-' + i } )
+		) ];
 		this.frames = null;
 		this.meshes = [];
 		this.lod = - 1;
@@ -288,8 +297,20 @@ export class Whale {
 	update( dt, camera ) {
 
 		if ( ! this.ready ) return;
+		for ( const pod of this.pods ) pod.update( dt );
+		if ( camera && camera.position.distanceTo( this.brain.position ) > 600 ) {
+			let nearest = this.brain;
+			for ( const pod of this.pods ) {
+				if ( camera.position.distanceTo( pod.position ) + 150 < camera.position.distanceTo( nearest.position ) ) nearest = pod;
+			}
+			if ( nearest !== this.brain ) {
+				this.brain = nearest;
+				this._hasPrev = false;
+				this._slaps = nearest.slaps;
+				this._dropAcc = this._blowAcc = 0;
+			}
+		}
 		const b = this.brain;
-		b.update( dt );
 		this._pose();
 		this.uWater.value = b.water;
 		this.uWet.value = Math.exp( - b.wetAge / 12 );

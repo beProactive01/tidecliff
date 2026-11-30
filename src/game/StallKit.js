@@ -1,3 +1,4 @@
+import { GPU } from '../engine/gpu/GPU.js';
 import {
 	BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, Matrix4, Matrix3, Vector3, Quaternion, Euler,
 	CylinderGeometry, TorusGeometry, SphereGeometry, LatheGeometry, Vector2,
@@ -147,6 +148,7 @@ export function createStallMaterial( assets ) {
 
 	const m = standard( {
 		vertexColors: true,
+		underwaterLighting: GPU.limits.maxSampledTexturesPerShaderStage < 19 ? 'lite' : 'full',
 		modules: [ kitModule ],
 		attributes: { aLayer: 'f32', aUV2: 'vec2f' },
 		varyings: { vLayer: 'f32', vUV2: 'vec2f' },

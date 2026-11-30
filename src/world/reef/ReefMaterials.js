@@ -45,7 +45,7 @@ export const aData = 'v.aData';
 export const SURFACE = {
 	rock: 0, star: 1, brain: 2, brainWide: 3, porites: 4, acropora: 5, finger: 6, fire: 7, plate: 8, pillar: 9,
 	gorgonian: 10, sponge: 11, urchin: 12, anemone: 13, rubble: 14, grass: 15, fan: 16, plume: 17,
-	lettuce: 18, algae: 19, sargassum: 20,
+	lettuce: 18, algae: 19, sargassum: 20, mantle: 21, scroll: 22,
 };
 
 const SWELL = new Vector2( WORLD.swellDir.x, WORLD.swellDir.y ).normalize();
@@ -390,7 +390,7 @@ const HARD_SURFACE = /* wgsl */`
 		let fz = reefFade( 0.005, px );
 		let bump = reefPolyps( P, 0.005 ) * fz;
 		let rough2 = reefVol( P * 4.75 ).x * reefFade( 0.04, px );
-		let tip = smoothstep( 0.6, 1.0, part ) * smoothstep( 0.9, 1.0, t );
+		let tip = smoothstep( 0.6, 1.0, part ) * smoothstep( 0.72, 1.0, t );
 		let mott = mix( base, base * vec3f( 1.1, 0.95, 0.8 ), smoothstep( -0.3, 0.4, n2 ) );
 		albedo = mix( mott, c2, tip * 0.8 ) * ( 0.84 + bump * 0.2 + rough2 * 0.14 );
 		height = bump * 0.0016 + rough2 * 0.0025 + n2 * 0.002;
@@ -480,6 +480,26 @@ const HARD_SURFACE = /* wgsl */`
 		height = ridges * 0.0007 + n2 * 0.002;
 		rough = 0.7;
 
+	} else if ( stype == ${ f( S.mantle ) } ) {
+		let u = rnd;
+		if (part < 0.5) {
+			let ridge = 0.5 + 0.5*cos(u*31.416 + t*0.7);
+			albedo = mix(vec3f(.22,.15,.09), vec3f(.76,.69,.54), .34 + .52*ridge + .1*n2);
+			height = .0017*sin(42.0*t+n1)*reefFade(.012,px);
+		} else {
+			let freckle = sin(u*126.0+5.0*sin(t*12.0)+n1)*sin(t*35.0+u*56.0);
+			let spots = smoothstep(.12,.63,freckle)*reefFade(.018,px);
+			let rim = smoothstep(.88,.99,t);
+			albedo = mix(c1*.65,c2, .15+.6*spots+.2*rim);
+			rough = .29; spec = .62;
+		}
+	} else if ( stype == ${ f( S.scroll ) } ) {
+		let lip = smoothstep(.94,.995,t+.014*n1);
+		let folds=.5+.5*cos(rnd*22.0+part*6.2+t*1.7);
+		let band=.5+.5*sin(t*98.0+5.0*folds+3.0*n2);
+		let polyps = reefPolyps(P,.008)*reefFade(.008,px);
+		albedo = mix(base*(.53+.22*t+.16*folds+.09*band+.18*polyps),c2,lip*.71);
+		occl *= .42+.52*t; thin=.06*t; height=.0022*polyps+.0016*band;
 	} else if ( stype == ${ f( S.algae ) } ) {
 
 		// calcareous green algae: segments / tufts dusted with lime, paler at the edges

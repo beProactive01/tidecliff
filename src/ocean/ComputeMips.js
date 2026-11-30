@@ -1,4 +1,4 @@
-import { ComputeKernel } from '../engine/webgpu.js';
+import { ComputeKernel, GPU } from '../engine/webgpu.js';
 
 // Box-filtered mip chain of a square power-of-two 2d / 2d-array / cube texture in two compute
 // dispatches, instead of a render pass per level and layer (generateMipmaps):
@@ -20,6 +20,28 @@ export class ComputeMips {
 		const top = Math.min( 5, levels - 1 );
 		const out = ( l ) => ( { storageTexture: tex, access: 'write', view: { dimension: '2d-array', baseMipLevel: l, mipLevelCount: 1 } } );
 		const src = ( l ) => ( { texture: tex, view: { dimension: '2d-array', baseMipLevel: l, mipLevelCount: 1 } } );
+		if ( GPU.limits.maxStorageTexturesPerShaderStage < top ) {
+			// Baseline WebGPU devices expose four writable textures per dispatch.
+			this.steps = [];
+			for ( let level = 1; level < levels; level ++ ) {
+				const size = res >> level;
+				const kernel = new ComputeKernel( {
+					label: label + ' mip ' + level,
+					bindings: { inputMip: src( level - 1 ), outputMip: out( level ) },
+					workgroupSize: [ 8, 8, 1 ],
+					code: `@compute @workgroup_size(WG_X, WG_Y, 1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+	if (any(id.xy >= textureDimensions(outputMip))) { return; }
+	let p = id.xy * 2u;
+	let sum = textureLoad(inputMip, p, id.z, 0) + textureLoad(inputMip, p + vec2u(1,0), id.z, 0)
+		+ textureLoad(inputMip, p + vec2u(0,1), id.z, 0) + textureLoad(inputMip, p + vec2u(1,1), id.z, 0);
+	textureStore(outputMip, id.xy, id.z, sum * 0.25);
+}`,
+				} );
+				this.steps.push( { kernel, groups: kernel.groups( size, size, this.layers ) } );
+			}
+			return;
+		}
 		// threads (lx, ly) < width reduce 2x2 of `from` (row 2 * width) into level lvl (and `to`)
 		const reduce = ( from, to, width, lvl ) => /* wgsl */`
 	if ( lx < ${ width }u && ly < ${ width }u ) {
@@ -99,6 +121,10 @@ ${ codeB }
 	dispatch( pass = null ) {
 
 		const o = pass ? { pass } : undefined;
+		if ( this.steps ) {
+			for ( const step of this.steps ) step.kernel.dispatch( step.groups, o );
+			return;
+		}
 		this.kernelA.dispatch( [ this.res / 32, this.res / 32, this.layers ], o );
 		if ( this.kernelB ) this.kernelB.dispatch( [ 1, 1, this.layers ], o );
 

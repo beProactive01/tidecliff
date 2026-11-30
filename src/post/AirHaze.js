@@ -38,6 +38,9 @@ const CLR = [ 0, 0, 0, 0 ];
 const STEPS = 16;
 const MARCH_DIST = 2500; // m: shafts from clouds and hills reach this far
 const NEAR = 900; // m: explicit (shadowed) sun single scattering in front of geometry closer than this
+const COASTAL_DIST = 80;
+const COASTAL_STEPS = 8;
+const COASTAL_HEIGHT = 11;
 const FAR_CLAMP = 60000; // m (fits half float)
 // screen-space god rays: radial blur taps per pass, sample decay per pass, overall gain
 const SS_TAPS = 8;
@@ -104,8 +107,8 @@ export class AirHaze {
 		this.ssFade = U.ssFade;
 		this.mediumTexture = null; // lens medium (set by the post chain): water pixels are skipped
 
-		// half resolution march (x = lit share of the in-scatter, y = marched / exact in-scatter, z = view
-		// distance), and its temporal accumulation (ping-pong; the composite reads the latest)
+		// Half resolution march. Channels are light visibility, integration coverage, view distance,
+		// and directly lit in-scatter in the shallow coastal layer.
 		this.low = new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'hazeShafts' } );
 		this.hist = [ 0, 1 ].map( ( i ) => new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'hazeShaftsHistory' + i } ) );
 		this._hc = 0;
@@ -255,6 +258,11 @@ fn hazePhase( cosT: f32 ) -> f32 {
 	return cs * 0.7 + 0.3 / ( 4.0 * PI );
 }
 
+fn hazeCoastalStrength() -> f32 {
+	let y = frame.sunDir.y;
+	return 0.00165 * ( 1.0 - frame.night ) * smoothstep( 0.0, 0.12, y ) * ( 1.0 - smoothstep( 0.14, 0.68, y ) );
+}
+
 struct HazeRay { dist: f32, dir: vec3f, sky: bool, rayLen: f32 };
 
 // view distance of the pixel (reversed-Z depth, sky = 0) and its world direction
@@ -274,9 +282,8 @@ fn hazeRay( uv: vec2f ) -> HazeRay {
 // texture is half float, filterable; the materials keep the loads: they are short of samplers)
 fn hazeTerrainSun( P: vec3f ) -> f32 {
 #if HZ_TERRAIN
-	let s = textureSampleLevel( terrainSunShadowTex, smpLinearClamp, terrainUvOf( P.xz ), 0.0 );
-	let w = s.y * 0.012 + 0.35;
-	return mix( 1.0, smoothstep( -w, w, P.y - s.x ), terrainParams.sunBaked );
+	let s = textureSampleLevel( terrainSunShadowTex, smpLinearClamp, terrainHillShadowUV( P.xz ), 0.0 );
+	return terrainShadowVisibility( P.y, s.xy );
 #else
 	return 1.0;
 #endif
@@ -364,7 +371,8 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 #endif
 
 			// sun (moon) light scattered toward the eye, and its share of the haze radiance
-			let Ep = frame.sunColor * hazePhase( dot( dir, frame.sunDir ) );
+			let phase = hazePhase( dot( dir, frame.sunDir ) );
+			let Ep = frame.sunColor * phase;
 			let eL = luminance( Ep );
 			let fSun = eL / ( eL + luminance( frame.skyIrradiance ) + 1e-5 ) * min( hazeParams.shafts, 1.0 );
 			let h = select( smoothstep( 0.0, HZ_NEAR, dist ), 1.0, sky );
@@ -374,6 +382,15 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 				let tau = ( hazeLayerDepth( HZ_MARINE_SIGMA, HZ_MARINE_H, camH, dir.y, dist ) + hazeLayerDepth( HZ_AEROSOL_SIGMA, HZ_AEROSOL_H, camH, dir.y, dist ) ) * hazeParams.density;
 				let T = exp( - tau );
 				out = out * T + fog * ( 1.0 - T ) * ( 1.0 - fSun * ( 1.0 - h ) );
+
+				// Keep the distant air visible without levelling the shaded folds of a hillside.
+				let elevation = camH + dir.y * dist;
+				let hills = smoothstep( 2.5, 20.0, elevation ) * smoothstep( 28.0, 135.0, dist );
+				let dusk = smoothstep( -0.075, 0.055, frame.sunDir.y ) *
+					( 1.0 - smoothstep( 0.16, 0.54, frame.sunDir.y ) ) * ( 1.0 - frame.night );
+				let duskHills = hills * dusk * min( hazeParams.density * 0.63, 1.0 );
+				out *= 1.0 + duskHills * 0.68;
+				out += vec3f( 0.0035, 0.0045, 0.0075 ) * duskHills;
 			}
 
 			// ---- sun shafts: depth-aware upsample of the half resolution march
@@ -382,7 +399,7 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 				let pa = uv * vec2f( ls ) - 0.5;
 				let i0 = floor( pa );
 				let fr = pa - i0;
-				var acc = vec2f( 0.0 );
+				var acc = vec3f( 0.0 );
 				var wSum = 1e-6;
 				for ( var k = 0; k < 4; k++ ) {
 					let o = vec2i( k & 1, k >> 1u );
@@ -391,7 +408,7 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 					let rel = abs( s.z - dist ) / max( dist, 0.5 );
 					let wd = 1.0 / pow2( rel * 10.0 + 1.0 );
 					let wt = wb * wd + 1e-5;
-					acc += s.xy * wt;
+					acc += s.xyw * wt;
 					wSum += wt;
 				}
 				// The upsample carries the lit share of the in-scatter and the march's ratio to the exact
@@ -404,6 +421,15 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 				let near = Ep * lit * ( 1.0 - h ) * hazeParams.shafts;
 				let deficit = fog * fSun * ( all - lit ) * h;
 				out = max( out + near - deficit, vec3f( 0.0 ) );
+				// The shallow layer uses the same depth-aware resolve and shadows as the main march.
+				let coastalSigma = hazeCoastalStrength() * hazeParams.density;
+				if ( coastalSigma > 1e-5 ) {
+					let coastalTau = hazeLayerDepth( coastalSigma, ${ f( COASTAL_HEIGHT ) }, camH, dir.y, min( dist, ${ f( COASTAL_DIST ) } ) );
+					let coastalT = exp( - coastalTau );
+					let coastalColor = fog * ( 1.0 - coastalT ) * 0.26;
+					let coastalLight = frame.sunColor * phase * 1.36;
+					out = out * coastalT + coastalColor + coastalLight * sh.z * min( hazeParams.shafts, 1.8 );
+				}
 			}
 
 			// ---- screen-space god rays: sun colour x phase x the near air's haze depth
@@ -435,7 +461,7 @@ fn hazeApply( uv: vec2f, c: vec4f ) -> vec4f {
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	let R = hazeRay( uv );
-	var out = vec4f( 0.0, 0.0, R.dist, 1.0 );
+	var out = vec4f( 0.0, 0.0, R.dist, 0.0 );
 	if ( hazeParams.enabled > 0.5 && frame.cameraUnderwater < 0.5 && hazeParams.shafts > 0.0 ) {
 		let cam = underwaterParams.camPos;
 		let tMax = min( R.dist, ${ f( MARCH_DIST ) } );
@@ -443,6 +469,12 @@ fn fragment( in: FSIn ) -> vec4f {
 		let jitter = fract( interleavedGradientNoise( in.pos.xy ) + hazeParams.frame * 0.61803398875 );
 		let sigM = HZ_MARINE_SIGMA * hazeParams.density;
 		let sigA = HZ_AEROSOL_SIGMA * hazeParams.density;
+		let sigC = hazeCoastalStrength() * hazeParams.density;
+		let coastalEnd = min( tMax, ${ f( COASTAL_DIST ) } );
+		let split = sigC > 1e-5 && tMax > coastalEnd;
+		let nearSteps = select( ${ STEPS }, ${ COASTAL_STEPS }, split );
+		var coastalLit = 0.0;
+		var coastalTau = 0.0;
 		var lit = 0.0; var all = 0.0; var tau = 0.0; var tPrev = 0.0;
 		// the ray in each cascade's light space is linear in t: its end points, once
 		let fwd = - vec3f( frame.view[ 0 ][ 2 ], frame.view[ 1 ][ 2 ], frame.view[ 2 ][ 2 ] );
@@ -452,10 +484,19 @@ fn fragment( in: FSIn ) -> vec4f {
 			scd[ c ] = shadowParams.matrices[ c ] * vec4f( R.dir, 0.0 );
 		}
 		for ( var i = 0; i < ${ STEPS }; i++ ) {
-			// quadratic spacing: dense near the camera (palm and pier shafts), sparse far out (clouds, hills)
+			// Reserve strata for pier and palm shadows even when a sky ray extends for kilometres.
 			let u = ( f32( i ) + jitter ) / ${ f( STEPS ) };
-			let t = u * u * tMax;
-			let dt = u * ${ f( 2 / STEPS ) } * tMax;
+			var t = u * u * tMax;
+			var dt = u * ${ f( 2 / STEPS ) } * tMax;
+			if ( sigC > 1e-5 && i < nearSteps ) {
+				let stepSize = coastalEnd / f32( nearSteps );
+				t = ( f32( i ) + jitter ) * stepSize;
+				dt = stepSize;
+			} else if ( split ) {
+				let farU = ( f32( i - nearSteps ) + jitter ) / f32( ${ STEPS } - nearSteps );
+				t = mix( coastalEnd, tMax, farU * farU );
+				dt = ( tMax - coastalEnd ) * farU * 2.0 / f32( ${ STEPS } - nearSteps );
+			}
 			let P = cam + R.dir * t;
 			let h = max( P.y - frame.seaLevel, 0.0 );
 			let sig = exp( h / - HZ_MARINE_H ) * sigM + exp( h / - HZ_AEROSOL_H ) * sigA;
@@ -475,14 +516,20 @@ fn fragment( in: FSIn ) -> vec4f {
 					}
 				}
 			}
-			lit += w * hazeVisibilityRest( P, v );
+			let visible = hazeVisibilityRest( P, v );
+			lit += w * visible;
 			all += w;
+			if ( i < nearSteps && sigC > 1e-5 ) {
+				let layer = sigC * exp( - h / ${ f( COASTAL_HEIGHT ) } ) * dt;
+				coastalLit += layer * exp( - coastalTau - layer * 0.5 ) * Tr * visible;
+				coastalTau += layer;
+			}
 		}
 		// The lit share of the in-scatter (0..1) and the ratio of the marched in-scatter to its exact
 		// value over this ray: both smooth across depth edges, unlike the in-scatter itself, which
 		// grows with the distance (see the composite)
 		let exact = hazeInScatter( max( cam.y - frame.seaLevel, 0.0 ), R.dir.y, tMax );
-		out = vec4f( lit / max( all, 1e-12 ), all / max( exact, 1e-12 ), R.dist, 1.0 );
+		out = vec4f( lit / max( all, 1e-12 ), all / max( exact, 1e-12 ), R.dist, coastalLit );
 	}
 	return out;
 }
@@ -575,9 +622,9 @@ fn fragment( in: FSIn ) -> vec4f {
 	let cur = textureLoad( hzCur, p, 0 );
 	var out = cur;
 	if ( hazeParams.histValid > 0.5 ) {
-		var lo = cur.xy; var hi = cur.xy;
+		var lo = cur.xyw; var hi = cur.xyw;
 		for ( var k = 0; k < 9; k++ ) {
-			let s = textureLoad( hzCur, clamp( p + vec2i( k % 3 - 1, k / 3 - 1 ), vec2i( 0 ), size - 1 ), 0 ).xy;
+			let s = textureLoad( hzCur, clamp( p + vec2i( k % 3 - 1, k / 3 - 1 ), vec2i( 0 ), size - 1 ), 0 ).xyw;
 			lo = min( lo, s ); hi = max( hi, s );
 		}
 		let R = hazeRay( in.uv );
@@ -589,7 +636,8 @@ fn fragment( in: FSIn ) -> vec4f {
 				let prev = textureSampleLevel( hzPrev, smpLinearClamp, puv, 0.0 );
 				let expect = length( world - frame.prevCameraPos );
 				if ( abs( prev.z - expect ) < expect * 0.05 + 0.3 ) {
-					out = vec4f( mix( clamp( prev.xy, lo, hi ), cur.xy, 0.12 ), cur.z, 1.0 );
+					let temporal = mix( clamp( prev.xyw, lo, hi ), cur.xyw, 0.12 );
+					out = vec4f( temporal.xy, cur.z, temporal.z );
 				}
 			}
 		}

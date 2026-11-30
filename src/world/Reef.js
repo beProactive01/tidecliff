@@ -1,7 +1,9 @@
+import { plantIslandReefs } from '../expedition/IslandReefs.js';
 import * as THREE from '../engine/index.js';
 import { WORLD } from './WorldLayout.js';
 import { mulberry32, Noise2D, smoothstep } from '../util/Noise.js';
 import * as Geo from './reef/ReefGeometry.js';
+import { ridgedBrain, chaliceGarden, corymbose, flutedClam, latticeFan, scrollColony, terrace } from './reef/LagoonGeometry.js';
 import { ReefBatch } from './reef/ReefBatch.js';
 import { createReefMaterials, createReefView, SURFACE, packColor } from './reef/ReefMaterials.js';
 import { bandFade } from '../materials/LODFade.js';
@@ -55,6 +57,7 @@ const MODELS = {
 	slab: { gen: ( r, l ) => Geo.createMound( r, l, 'slab' ), variants: 2, lods: 4, shadow: true },
 	boulder: { gen: ( r, l ) => Geo.createMound( r, l, 'boulder' ), variants: 1, shadow: true },
 	knobby: { gen: ( r, l ) => Geo.createMound( r, l, 'knobby' ), variants: 1 },
+	ridged: { gen: ridgedBrain, variants: 2, shadow: true },
 	dome: { gen: Geo.createDome, variants: 1, shadow: true },
 	lobes: { gen: Geo.createLobes, variants: 1, shadow: true },
 	pillars: { gen: Geo.createPillars, variants: 1, shadow: true },
@@ -90,6 +93,12 @@ const MODELS = {
 	starfish: { gen: Geo.createStarfish, variants: 2, lods: 2 },
 	cucumber: { gen: Geo.createCucumber, variants: 2, lods: 2 },
 	conch: { gen: Geo.createConch, variants: 1, lods: 2 },
+	chalice: { gen: chaliceGarden, variants: 2, shadow: true },
+	corymbose: { gen: corymbose, variants: 2, shadow: true },
+	clam: { gen: flutedClam, variants: 2 },
+	scroll: { gen: scrollColony, variants: 2, shadow: true },
+	lattice: { gen: latticeFan, variants: 2 },
+	terrace: { gen: terrace, variants: 2, shadow: true },
 };
 
 // Organism types.
@@ -102,6 +111,18 @@ const MODELS = {
 //  c1, c2: colour palettes (sRGB albedo; the water column takes away the reds); warm: shift of the
 //  palette toward the red-brown pigments of living tissue (default 0.5)
 const TYPES = {
+	chalice: { model:'chalice', surface:SURFACE.scroll, warm:.06, scale:[1.18,1.72], sy:[.9,1.15], sxz:[.9,1.18], lod:[7,18,85], align:.40, sink:.045,
+  c1:[0x987b52,0x995e62,0x618b84],c2:[0xe8bc80,0xe0a993,0xaad1a0] },
+ corymbose: { model: 'corymbose', surface: SURFACE.acropora, warm: 0, scale: [.72,1.45], sy: [.85,1.13], sxz: [.85,1.2], lod: [7,21,105], align:.35, sink:.035,
+		c1: [0xb27e6e,0xae7791,0x658f8b,0x9c9158], c2: [0xe7c4d3,0xb3d7ca,0xe0d8af] },
+	clam: { model: 'clam', surface: SURFACE.mantle, scale: [.52, .94], sy: [.9,1.15], sxz: [.9,1.1], lod: [8,22,90], align: .32, sink: .04, warm: 0,
+		c1: [0x243aa5,0x234898,0x156580], c2: [0x4fe2c6,0x71aefa,0xb2ce68] },
+	scroll: { model: 'scroll', surface: SURFACE.scroll, scale: [.8,1.4], sy: [.9,1.25], sxz: [.85,1.18], lod: [6,19,100], align: .35, sink: .045,
+		c1: [0xc25c28,0xc17d36,0xbb6671,0xcd884b], c2: [0xf6c981,0xf5b296,0xf3d989] },
+	lattice: { model: 'lattice', surface: SURFACE.gorgonian, flex: .15, scale: [.9,1.55], sy: [.9,1.15], sxz: [.9,1.1], lod: [6,14,75], align: .13, sink: .025, warm: 0,
+		c1: [0xaa5087,0xb65163,0x8c5599,0xc86644], c2: [0xd7a5cc,0xe4939c] },
+	terrace: { model: 'terrace', surface: SURFACE.rock, scale: [1.1,1.7], sy: [.75,1.15], sxz: [.8,1.3], lod: [5,18,140], align: .2, sink: .16, solid: true, flat: .55,
+		c1: [0x977b62,0x97866e], c2: [0xae727e,0xba8b84] },
 	slab: { warp: 0.04, model: 'slab', surface: SURFACE.rock, scale: [ 2.2, 4.8 ], sy: [ 0.6, 1.1 ], sxz: [ 0.75, 1.3 ], lod: [ 1.5, 4, 10, 200 ], solid: true, align: 0.6, sink: 0.12, flat: 0.4,
 		c1: [ 0x8e7c6a, 0x867262, 0x968270, 0x7e6c60, 0x8c786a ], c2: [ 0xb07a92, 0xba88a0, 0xa4708a, 0xc496a8, 0xa87088 ] },
 	rock: { warp: 0.05, model: 'rock', surface: SURFACE.rock, scale: [ 1.0, 3.6 ], sy: [ 0.6, 1.1 ], sxz: [ 0.8, 1.25 ], lod: [ 3, 10, 200 ], solid: true, align: 0.3, sink: 0.14, flat: 0.45,
@@ -110,9 +131,9 @@ const TYPES = {
 		c1: [ 0xae8e56, 0xa4885a, 0x98885a, 0xb49660, 0x9e8250, 0x8e8456 ], c2: [ 0x8c9068, 0x84886a, 0xb4a078 ] },
 	lobes: { warp: 0.06, model: 'lobes', surface: SURFACE.star, scale: [ 0.8, 1.8 ], sy: [ 0.8, 1.3 ], sxz: [ 0.85, 1.2 ], lod: [ 3.5, 12, 200 ], solid: true, align: 0.4, sink: 0.03, flat: 0.6,
 		c1: [ 0xb09460, 0xb89c68, 0xa48a5c, 0xac8e58 ], c2: [ 0x8e9068, 0xc0ac86 ] },
-	brain: { warp: 0.12, model: 'dome', surface: SURFACE.brain, scale: [ 0.35, 1.3 ], sy: [ 0.75, 1.15 ], sxz: [ 0.85, 1.2 ], lod: [ 6, 20, 110 ], solid: true, align: 0.7, sink: 0.04, flat: 0.55,
+	brain: { warp: 0.12, model: 'ridged', surface: SURFACE.brain, scale: [ 0.35, 1.3 ], sy: [ 0.75, 1.15 ], sxz: [ 0.85, 1.2 ], lod: [ 6, 20, 110 ], solid: true, align: 0.7, sink: 0.04, flat: 0.55,
 		c1: [ 0xb89c60, 0xac9258, 0xc0a468, 0xa0925c, 0xb49660 ], c2: [ 0x6e6e4c, 0x7a6a4c, 0x646a52 ] },
-	brainWide: { warp: 0.1, model: 'dome', surface: SURFACE.brainWide, scale: [ 0.8, 2.0 ], sy: [ 0.6, 1.0 ], sxz: [ 0.85, 1.2 ], lod: [ 5, 18, 160 ], solid: true, align: 0.6, sink: 0.05, flat: 0.5,
+	brainWide: { warp: 0.1, model: 'ridged', surface: SURFACE.brainWide, scale: [ 0.8, 2.0 ], sy: [ 0.6, 1.0 ], sxz: [ 0.85, 1.2 ], lod: [ 5, 18, 160 ], solid: true, align: 0.6, sink: 0.05, flat: 0.5,
 		c1: [ 0x9a7650, 0xa8845a, 0x8c6c4e, 0x9c7c56 ], c2: [ 0x7a8468, 0x8e8c70, 0xa89a74 ] },
 	starlet: { warp: 0.1, model: 'dome', surface: SURFACE.porites, scale: [ 0.25, 0.8 ], sy: [ 0.7, 1.1 ], sxz: [ 0.85, 1.2 ], lod: [ 6, 20, 80 ], solid: true, align: 0.7, sink: 0.05, flat: 0.5,
 		c1: [ 0xa87858, 0xb08262, 0x9a7058, 0xa47a5c ], c2: [ 0x86624a ] },
@@ -376,6 +397,7 @@ export class Reef {
 		this.hz0 = Math.min( this.z0, BAY.z0 );
 		this.hfW = Math.ceil( ( Math.max( this.x1, BAY.x1 ) - this.hx0 ) / HF_CELL );
 		this.hfH = Math.ceil( ( this.z1 - this.hz0 ) / HF_CELL );
+		this.offshoreHeights = new Map();
 		this.hf = new Float32Array( this.hfW * this.hfH ).fill( - Infinity );
 		// occupancy hash per layer ( x, z, r )
 		this.occ = [ new Map(), new Map(), new Map(), new Map(), new Map() ]; // structure, colonies, small, meadow, forest
@@ -458,7 +480,7 @@ export class Reef {
 	structureAt( x, z ) {
 
 		const k = this.hfIndex( x, z );
-		return k < 0 ? - Infinity : this.hf[ k ];
+		return k < 0 ? ( this.offshoreHeights.get( Math.floor( x * 2 ) * 65536 + Math.floor( z * 2 ) ) ?? - Infinity ) : this.hf[ k ];
 
 	}
 
@@ -512,13 +534,16 @@ export class Reef {
 
 		}
 
-		const hf = this.hf, W = this.hfW, H = this.hfH, c = HF_CELL, x0 = this.hx0, z0 = this.hz0;
+		const local = this.hfIndex( it.x, it.z ) >= 0;
+		const hf = this.hf, W = this.hfW, H = this.hfH;
+		const c = local ? HF_CELL : .5, x0 = local ? this.hx0 : 0, z0 = local ? this.hz0 : 0;
+		const minCell = local ? 0 : -Infinity, maxI = local ? W - 1 : Infinity, maxJ = local ? H - 1 : Infinity;
 		for ( let t = 0; t < idx.length; t += 3 ) {
 
 			const a = idx[ t ], b = idx[ t + 1 ], d = idx[ t + 2 ];
 			const ax = wx[ a ], az = wz[ a ], bx = wx[ b ], bz = wz[ b ], dx = wx[ d ], dz = wz[ d ];
-			const i0 = Math.max( 0, Math.floor( ( Math.min( ax, bx, dx ) - x0 ) / c ) ), i1 = Math.min( W - 1, Math.floor( ( Math.max( ax, bx, dx ) - x0 ) / c ) );
-			const j0 = Math.max( 0, Math.floor( ( Math.min( az, bz, dz ) - z0 ) / c ) ), j1 = Math.min( H - 1, Math.floor( ( Math.max( az, bz, dz ) - z0 ) / c ) );
+			const i0 = Math.max( minCell, Math.floor( ( Math.min( ax, bx, dx ) - x0 ) / c ) ), i1 = Math.min( maxI, Math.floor( ( Math.max( ax, bx, dx ) - x0 ) / c ) );
+			const j0 = Math.max( minCell, Math.floor( ( Math.min( az, bz, dz ) - z0 ) / c ) ), j1 = Math.min( maxJ, Math.floor( ( Math.max( az, bz, dz ) - z0 ) / c ) );
 			const det = ( bz - dz ) * ( ax - dx ) + ( dx - bx ) * ( az - dz );
 			if ( Math.abs( det ) < 1e-9 ) continue;
 			for ( let j = j0; j <= j1; j ++ ) {
@@ -532,8 +557,13 @@ export class Reef {
 					const l3 = 1 - l1 - l2;
 					if ( l1 < - 1e-4 || l2 < - 1e-4 || l3 < - 1e-4 ) continue;
 					const y = l1 * wy[ a ] + l2 * wy[ b ] + l3 * wy[ d ];
-					const k = j * W + i;
-					if ( y > hf[ k ] ) hf[ k ] = y;
+					if ( local ) {
+						const k = j * W + i;
+						if ( y > hf[ k ] ) hf[ k ] = y;
+					} else {
+						const k = i * 65536 + j;
+						if ( y > ( this.offshoreHeights.get( k ) ?? -Infinity ) ) this.offshoreHeights.set( k, y );
+					}
 
 				}
 
@@ -581,7 +611,7 @@ export class Reef {
 	}
 
 	// Places one instance of `name` at x, z; returns true when placed.
-	place( name, x, z, rng, { layer = 1, allow = 0.25, onGround = false } = {} ) {
+	place( name, x, z, rng, { layer = 1, allow = 0.25, onGround = false, size = 1 } = {} ) {
 
 		const t = TYPES[ name ];
 		const models = this.models[ t.model ];
@@ -589,7 +619,7 @@ export class Reef {
 		const s0 = t.scale[ 0 ] + ( t.scale[ 1 ] - t.scale[ 0 ] ) * Math.pow( rng(), 1.3 );
 		const sxz = t.sxz[ 0 ] + ( t.sxz[ 1 ] - t.sxz[ 0 ] ) * rng();
 		let sy = t.sy[ 0 ] + ( t.sy[ 1 ] - t.sy[ 0 ] ) * rng();
-		let s = s0;
+		let s = s0 * size;
 		const foot = model.radius * s * 0.8;
 		if ( this.occupied( layer, x, z, foot, allow ) ) return false;
 
@@ -758,6 +788,7 @@ export class Reef {
 		lap( 'bay' );
 		this.placeMeadows( rng, stats );
 		lap( 'meadows' );
+		plantIslandReefs( this, stats );
 		this.placeAnchors();
 		this.counts = stats;
 		this.fields = null;
@@ -1184,7 +1215,7 @@ export class Reef {
 			const cull = mesh.onBeforeRender;
 			mesh.onBeforeRender = ( renderer, scene, camera, geometry, material, group ) => {
 
-				if ( camera.isPerspectiveCamera ) {
+				if ( camera.isPerspectiveCamera && ! this.camera ) {
 
 					this.camera = camera;
 					this.cull( camera );
@@ -1272,8 +1303,12 @@ export class Reef {
 	// ------------------------------------------------------------------ runtime
 
 	// Per frame: fish simulation, culling and levels of detail.
-	update( dt, cameraPosition ) {
+	update( dt, cameraPosition, viewCamera = null ) {
 
+		if ( viewCamera ) {
+			this.camera = viewCamera;
+			viewCamera.updateMatrixWorld();
+		}
 		this.frame ++;
 		this.fish.update( dt, cameraPosition ?? null );
 		if ( ! cameraPosition ) return;
@@ -1333,7 +1368,10 @@ export class Reef {
 		const hard = this.batches.hard, soft = this.batches.soft;
 		hard.begin();
 		soft.begin();
-		for ( const cell of this.cellList ) {
+		for(let ix=Math.floor((cx-maxR)/CELL);ix<=Math.floor((cx+maxR)/CELL);ix++)
+   for(let iz=Math.floor((cz-maxR)/CELL);iz<=Math.floor((cz+maxR)/CELL);iz++){
+   const cell=this.cells.get(ix*4096+iz);
+   if(!cell)continue;
 
 			const dx = cell.x - cx, dz = cell.z - cz;
 			if ( dx * dx + dz * dz > maxR * maxR ) continue;

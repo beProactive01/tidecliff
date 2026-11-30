@@ -55,8 +55,12 @@ export class Player {
 		this.yaw = start.yaw;
 		this.pitch = - 0.05;
 		this.grounded = false;
-		this.bob = 0;
-		this.stepDist = 0;
+		this.gaitPhase = 0;
+		this.gaitSpeed = 0;
+		this.strideEyeOffset = 0;
+		this.gaitForward = 1;
+		this.gaitSide = 0;
+		this.swimDist = 0;
 		this.waterH = 0;
 		this.waterMean = null; // water level low-passed over the passing waves (mode decisions)
 		this.wade = 0;
@@ -121,7 +125,7 @@ export class Player {
 
 	nearBoat() {
 
-		if ( ! this.boat ) return false;
+		if ( ! this.boat || (this.canBoard && !this.canBoard()) ) return false;
 		const bp = this.boat.toWorld( this.boat.model.boardPoint, _v );
 		const d = Math.hypot( bp.x - this.position.x, bp.z - this.position.z );
 		const dy = Math.abs( bp.y - this.position.y );
@@ -138,6 +142,7 @@ export class Player {
 		this.waterH = this.waterHeight();
 		this.waterMean = this.waterMean === null ? this.waterH : this.waterMean + ( this.waterH - this.waterMean ) * ( 1 - Math.exp( - dt / 4 ) );
 		this.prompt = null;
+		this.gaitSpeed = 0;
 
 		if ( this.mode === 'boat' ) {
 
@@ -160,7 +165,7 @@ export class Player {
 		// (not with a line out or a fish in hand: E belongs to the fishing then)
 		if ( this.nearBoat() && ! this.busy ) {
 
-			this.prompt = { key: 'E', text: 'Board boat' };
+			this.prompt = { key: 'E', text: '登上甲板' };
 			if ( inp.hit( 'KeyE' ) ) {
 
 				this.boardBoat();
@@ -177,7 +182,7 @@ export class Player {
 		// camera. Wading out of your depth, finding your feet again or climbing out on a ladder
 		// changes the eye height: ease the view there (critically damped) instead of jumping
 		const eye = this.position.clone();
-		if ( this.mode === 'walk' ) eye.y += EYE + Math.sin( this.bob ) * 0.035 * ( 1 - 0.6 * this.wade );
+		if ( this.mode === 'walk' ) eye.y += ( this.crouched ? 1.05 : EYE ) + this.gaitEyeOffset( dt, false );
 		else eye.y += SWIM_EYE;
 		if ( this._camY === null || this.camera.position.y !== this._camY ) {
 
@@ -201,6 +206,35 @@ export class Player {
 
 	}
 
+	gaitEyeOffset( dt, deck ) {
+
+		const run = THREE.MathUtils.clamp( ( this.gaitSpeed - ( deck ? 1.7 : 3 ) ) / ( deck ? .85 : 2.8 ), 0, 1 );
+		const walkBob = -Math.cos( 2 * this.gaitPhase ) * Math.min( 1, this.gaitSpeed / 2 ) * ( deck ? .008 : .014 * ( 1 - .6 * this.wade ) );
+		const bob = this.steady?.() ? 0 : THREE.MathUtils.lerp( walkBob, -.018 * Math.sin( 2 * this.gaitPhase ), run );
+		const target = bob - .078 * run;
+		this.strideEyeOffset += ( target - this.strideEyeOffset ) * ( 1 - Math.exp( -18 * dt ) );
+		return this.strideEyeOffset;
+
+	}
+
+	trackStride( dx, dz, stride, dt ) {
+
+		const distance = Math.hypot( dx, dz );
+		this.gaitSpeed = dt > 0 ? distance / dt : 0;
+		if ( distance > 0.0001 ) {
+
+			this.gaitForward = ( dx * _fwd.x + dz * _fwd.z ) / distance;
+			this.gaitSide = ( dx * _right.x + dz * _right.z ) / distance;
+			const phase = this.gaitPhase + distance * Math.PI / stride;
+			const landed = Math.floor( phase / Math.PI ) !== Math.floor( this.gaitPhase / Math.PI );
+			this.gaitPhase = phase % ( Math.PI * 2 );
+			return landed;
+
+		}
+		return false;
+
+	}
+
 	updateWalk( dt ) {
 
 		const inp = this.input;
@@ -217,7 +251,8 @@ export class Player {
 		const wade = THREE.MathUtils.clamp( depth / 1.2, 0, 1 );
 		this.wade = wade;
 		const sprint = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
-		const speed = ( sprint ? 6.2 : 3.0 ) * THREE.MathUtils.lerp( 1, 0.42, wade );
+		this.crouched=inp.down('KeyC')||inp.down('ControlLeft');
+		const speed = (this.crouched?1.35:sprint?6.2:2.2) * (this.packFactor?.()||1) * THREE.MathUtils.lerp( 1, 0.42, wade );
 		const accel = this.grounded ? 14 : 2.5;
 		const k = 1 - Math.exp( - accel * dt );
 		this.velocity.x += ( wish.x * speed - this.velocity.x ) * k;
@@ -237,7 +272,7 @@ export class Player {
 		const p = this.position;
 		const old = p.clone();
 		p.addScaledVector( this.velocity, dt );
-		this.colliders.resolveCapsule( p, RADIUS, HEIGHT, 0.4 );
+		this.colliders.resolveCapsule( p, RADIUS, this.crouched?1.15:HEIGHT, 0.4 );
 		const g = this.groundAt( p.x, p.z, p.y + 0.45 );
 		if ( p.y <= g ) {
 
@@ -252,15 +287,11 @@ export class Player {
 		}
 
 		// head bob + footsteps
-		const moved = Math.hypot( p.x - old.x, p.z - old.z );
 		if ( this.grounded ) {
 
-			this.bob += moved * 2.4;
-			this.stepDist += moved;
-			const stride = sprint ? 0.9 : 0.62;
-			if ( this.stepDist > stride ) {
+			const stride = this.crouched ? .55 : sprint ? 1.82 : .78;
+			if ( this.trackStride( p.x - old.x, p.z - old.z, stride, dt ) ) {
 
-				this.stepDist = 0;
 				this.surface = this.surfaceType( depth );
 				if ( this.audio ) this.audio.footstep( this.surface );
 
@@ -318,7 +349,7 @@ export class Player {
 		if ( atSurface && wish.y > - 0.25 && ! inp.down( 'KeyC' ) ) wish.y = Math.max( wish.y, 0 );
 
 		const sprint = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
-		const speed = sprint ? 2.5 : 1.5;
+		const speed = (sprint ? 2.5 : 1.5)*(this.swimGear?.()||1);
 		const k = 1 - Math.exp( - dt * 3.0 );
 		this.velocity.lerp( wish.multiplyScalar( speed ), k );
 
@@ -343,10 +374,10 @@ export class Player {
 		if ( p.y < g + 0.25 ) p.y = g + 0.25;
 
 		// strokes / bubbles
-		this.stepDist += this.velocity.length() * dt;
-		if ( this.stepDist > 1.3 ) {
+		this.swimDist += this.velocity.length() * dt;
+		if ( this.swimDist > 1.3 ) {
 
-			this.stepDist = 0;
+			this.swimDist = 0;
 			if ( this.audio ) this.audio.swimStroke();
 
 		}
@@ -379,7 +410,7 @@ export class Player {
 				if ( b.tag !== 'ladder' ) continue;
 				if ( Math.hypot( b.center.x - p.x, b.center.z - p.z ) < 1.1 ) {
 
-					this.prompt = { key: 'Space', text: 'Climb ladder' };
+					this.prompt = { key: 'Space', text: '攀上梯子' };
 					if ( inp.down( 'Space' ) || inp.down( 'KeyW' ) ) {
 
 						const top = this.colliders.groundHeightAt( b.center.x, b.center.z, 10 );
@@ -650,14 +681,10 @@ export class Player {
 		} else this.deckGrounded = p.y - g < 0.04;
 
 		// footsteps on the deck
-		const moved = Math.hypot( p.x - oldX, p.z - oldZ );
 		if ( this.deckGrounded ) {
 
-			this.bob += moved * 2.4;
-			this.stepDist += moved;
-			if ( this.stepDist > 0.6 ) {
+			if ( this.trackStride( p.x - oldX, p.z - oldZ, speed > 2 ? 1.02 : .78, dt ) ) {
 
-				this.stepDist = 0;
 				if ( this.audio ) this.audio.footstep( 'wood' );
 
 			}
@@ -679,7 +706,7 @@ export class Player {
 
 		if ( nearHelm ) {
 
-			this.prompt = { key: 'E', text: 'Take the helm' };
+			this.prompt = { key: 'E', text: '掌舵' };
 			if ( inp.hit( 'KeyE' ) ) {
 
 				this.takeHelm();
@@ -694,7 +721,7 @@ export class Player {
 			const atRail = b.model.exitPoints.some( ( e ) => Math.hypot( p.x - e.x, p.z - e.z ) < 1.3 );
 			if ( ep && Math.hypot( p.x - ep.x, p.z - ep.z ) < 1.3 ) {
 
-				this.prompt = { key: 'E', text: 'Step ashore' };
+				this.prompt = { key: 'E', text: '上岸' };
 				if ( inp.hit( 'KeyE' ) ) {
 
 					this.exitBoat( this._ashore );
@@ -704,7 +731,7 @@ export class Player {
 
 			} else if ( atRail ) {
 
-				this.prompt = { key: 'E', text: 'Jump overboard' };
+				this.prompt = { key: 'E', text: '跳入水中' };
 				if ( inp.hit( 'KeyE' ) ) {
 
 					this.exitBoat( null, Math.sign( p.x ) || 1 );
@@ -717,7 +744,7 @@ export class Player {
 		}
 
 		// camera: eye above the feet, following the boat's motion
-		const eyeL = _v.set( p.x, p.y + EYE + Math.sin( this.bob ) * 0.02, p.z );
+		const eyeL = _v.set( p.x, p.y + EYE + this.gaitEyeOffset( dt, true ), p.z );
 		b.toWorld( eyeL, this.camera.position );
 		this._camY = this.camera.position.y;
 		this.deckBase( _q );
@@ -747,7 +774,7 @@ export class Player {
 		if ( inp.down( 'KeyA' ) ) steer += 1;
 		if ( inp.down( 'KeyD' ) ) steer -= 1;
 		b.setInput( throttle, steer, dt );
-		this.prompt = { key: 'E', text: 'Leave helm   ·   V  camera' };
+		this.prompt = { key: 'E', text: '离开舵轮　·　V 切换视角' };
 
 		// keep the player attached (for audio / queries)
 		b.toWorld( b.model.helmEye, this.position );

@@ -14,7 +14,7 @@ import { TAU, clamp, lerp, smooth, angleDiff, approach, qYawPitchRoll } from './
 //                fishing huts and the moored boat, loaf in small groups on the beach; they take
 //                off when someone walks up, circle and settle again somewhere else
 //   terns        patrol beyond the surf, hover into the wind and plunge for fish
-//   pelicans     a line skimming the swell in ground effect (flap bouts ripple down the line),
+//   pelicans     a line that skims the swell and climbs offshore (flap bouts ripple down the line),
 //                foragers that circle, twist into a plunge dive with a splash, float and take off
 //                again, and a few resting on the pier head
 //   frigatebirds soar high over the bay and the island on motionless, crooked wings
@@ -59,12 +59,12 @@ export class Birds {
 		for ( let i = 0; i < 7; i ++ ) add( 'gull', BIRD.GULL, ( a ) => this.settle( a, gullPerches[ Math.floor( i * gullPerches.length / 7 ) ] ) );
 		const sand = this.perches.filter( ( p ) => p.kind === 'sand' );
 		for ( let i = 0; i < 4 && i < sand.length; i ++ ) add( 'gull', BIRD.GULL, ( a ) => this.settle( a, sand[ i ] ) );
-		for ( let i = 0; i < 4; i ++ ) add( 'gull', BIRD.GULL, ( a ) => this.startRoam( a, - 60 + rng() * 200, 10 + rng() * 25, - 40 + rng() * 100 ) );
+		for ( let i = 0; i < 4; i ++ ) add( 'gull', BIRD.GULL, ( a ) => this.startRoam( a, - 60 + rng() * 200, 20 + rng() * 30, - 40 + rng() * 100 ) );
 
 		// ---- terns
 		for ( let i = 0; i < 4; i ++ ) add( 'tern', BIRD.TERN, ( a ) => {
 
-			a.lane = { x0: - 150 + i * 30, x1: 120 + i * 25, z: - 10 + i * 18 + rng() * 10, y: 8 + rng() * 4 };
+			a.lane = { x0: - 150 + i * 30, x1: 120 + i * 25, z: - 10 + i * 18 + rng() * 10, y: 13 + rng() * 10 };
 			a.f.place( lerp( a.lane.x0, a.lane.x1, rng() ), a.lane.y, a.lane.z, rng() < 0.5 ? Math.PI / 2 : - Math.PI / 2 );
 			a.state = 'patrol';
 			a.t = 4 + rng() * 8;
@@ -226,7 +226,7 @@ export class Birds {
 	startForage( a, x, z ) {
 
 		a.state = 'forage';
-		a.center = { x, z, y: 11 + this.rng() * 5, r: 25 + this.rng() * 20, dir: this.rng() < 0.5 ? 1 : - 1 };
+		a.center = { x, z, y: 14 + this.rng() * 9, r: 25 + this.rng() * 20, dir: this.rng() < 0.5 ? 1 : - 1 };
 		a.t = 15 + this.rng() * 25;
 		if ( a.f.P.fresh ) a.f.place( x + a.center.r, a.center.y, z, 0 );
 
@@ -558,7 +558,7 @@ export class Birds {
 				const c = a.circle;
 				c.x += this.wind.x * 0.25 * dt;
 				c.z += this.wind.y * 0.25 * dt;
-				c.y = Math.min( c.y + dt * 0.5, 45 );
+				c.y = Math.min( c.y + dt * 0.5, 60 );
 				const ang = Math.atan2( f.z - c.z, f.x - c.x ) + c.dir * 0.6;
 				this.flyTo( a, dt, c.x + Math.cos( ang ) * c.r, c.y, c.z + Math.sin( ang ) * c.r, f.cfg.speed * 0.9, 0, 1.6 );
 				if ( a.t <= 0 ) {
@@ -611,9 +611,9 @@ export class Birds {
 		// mostly over the beach and the bay, now and then along the shore at low level, and often
 		// somewhere near the people on the beach (gulls know where food comes from)
 		const k = r();
-		if ( viewer && k < 0.35 ) a.goal = { x: viewer.x + ( r() - 0.5 ) * 70, y: 7 + r() * 12, z: Math.max( viewer.z + ( r() - 0.5 ) * 50, - 75 ) };
-		else if ( k < 0.6 ) a.goal = { x: - 120 + r() * 280, y: 4 + r() * 5, z: - 38 + r() * 12 };
-		else a.goal = { x: - 150 + r() * 380, y: 8 + r() * 30, z: - 70 + r() * 190 };
+		if ( viewer && k < 0.35 ) a.goal = { x: viewer.x + ( r() - 0.5 ) * 70, y: 15 + r() * 17, z: Math.max( viewer.z + ( r() - 0.5 ) * 50, - 75 ) };
+		else if ( k >= 0.35 && k < 0.50 ) a.goal = { x: - 120 + r() * 280, y: 7 + r() * 6, z: - 38 + r() * 12 };
+		else a.goal = { x: - 150 + r() * 380, y: 19 + r() * 39, z: - 70 + r() * 190 };
 		a.t = 20 + r() * 20;
 
 	}
@@ -790,8 +790,8 @@ export class Birds {
 
 	buildSquadPath() {
 
-		// closed loop: skimming leg along the swell just outside the break, a wide turn out to sea,
-		// a higher return leg further out and back in (points: x, z, height above the water)
+		// Skim briefly outside the break, climb along the coast, and return higher offshore.
+		const skim = 1.15, climb = 12, offshore = 19;
 		const pts = [];
 		// up and over the pier
 		const pier = ( x ) => 5.8 * Math.exp( - Math.pow( ( x - WORLD.pier.x ) / 11, 2 ) );
@@ -799,26 +799,27 @@ export class Birds {
 
 			for ( let i = 0; i <= n; i ++ ) {
 
-				const x = lerp( x0, x1, i / n );
-				pts.push( [ x, z + Math.sin( i * 0.9 ) * 3, h + ( z < 45 ? pier( x ) : 0 ) ] );
+				const u = i / n, x = lerp( x0, x1, u );
+				const y = Math.max( h( u ), z < 45 ? skim + pier( x ) : 0 );
+				pts.push( [ x, z + Math.sin( i * 0.9 ) * 3, y ] );
 
 			}
 
 		};
 
-		leg( - 210, 230, 16, 1.1, 30 );
+		leg( - 210, 230, 16, ( u ) => lerp( skim, climb, smooth( 0.12, 0.64, u ) ), 30 );
 		for ( let i = 1; i < 8; i ++ ) {
 
 			const a = - Math.PI / 2 + i / 8 * Math.PI;
-			pts.push( [ 230 + Math.cos( a ) * 50, 66 + Math.sin( a ) * 50, 1.1 + i * 0.6 ] );
+			pts.push( [ 230 + Math.cos( a ) * 50, 66 + Math.sin( a ) * 50, lerp( climb, offshore, smooth( 0, 1, i / 8 ) ) ] );
 
 		}
 
-		leg( 230, - 210, 116, 5, 22 );
+		leg( 230, - 210, 116, ( u ) => offshore + 3 * Math.sin( Math.PI * u ), 22 );
 		for ( let i = 1; i < 8; i ++ ) {
 
 			const a = Math.PI / 2 + i / 8 * Math.PI;
-			pts.push( [ - 210 + Math.cos( a ) * 50, 66 + Math.sin( a ) * 50, 5 - i * 0.55 ] );
+			pts.push( [ - 210 + Math.cos( a ) * 50, 66 + Math.sin( a ) * 50, lerp( offshore, skim, smooth( 0, 1, i / 8 ) ) ] );
 
 		}
 
@@ -857,8 +858,8 @@ export class Birds {
 		const tx = path.tan.x, tz = path.tan.z;
 		const tl = Math.hypot( tx, tz ) || 1;
 		const x = path.pt.x - tz / tl * side, z = path.pt.z + tx / tl * side;
-		const wh = this.water.height( a, x, z );
-		const y = Math.max( wh, 0 ) * 0.8 + path.pt.y + Math.sin( this.time * 0.7 + a.slot ) * 0.15;
+		const swell = ( 1 - smooth( 2, 8, path.pt.y ) ) * 0.8;
+		const y = path.pt.y + Math.max( this.water.height( a, x, z ), 0 ) * swell + Math.sin( this.time * 0.7 + a.slot ) * 0.15;
 		if ( f.P.fresh ) f.place( x, y, z, Math.atan2( tx, tz ) );
 		const vx = ( x - f.x ) / Math.max( dt, 1e-4 ), vz = ( z - f.z ) / Math.max( dt, 1e-4 ), vy = ( y - f.y ) / Math.max( dt, 1e-4 );
 		const yaw = Math.atan2( tx, tz );
@@ -909,7 +910,7 @@ export class Birds {
 
 			case 'forage': {
 
-				// circling over the bay, 10-16 m up, looking for fish
+				// circling over the bay, 14–23 m up, looking for fish
 				a.t -= dt;
 				const c = a.center;
 				const ang = Math.atan2( f.z - c.z, f.x - c.x ) + c.dir * 0.5;

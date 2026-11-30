@@ -15,6 +15,7 @@ export class Input {
 
 		window.addEventListener( 'keydown', ( e ) => {
 
+			if ( ! this.enabled ) return;
 			if ( e.target && ( e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' ) ) return;
 			if ( ! this.keys.has( e.code ) ) this.pressed.add( e.code );
 			this.keys.add( e.code );

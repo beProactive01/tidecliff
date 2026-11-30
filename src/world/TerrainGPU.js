@@ -8,6 +8,7 @@ import { G } from '../engine/render/Frame.js';
 import { bakeTerrainMaps, buildShadowHeights } from './terrain/TerrainBake.js';
 import { getDetailTexture } from './terrain/DetailTextures.js';
 import { detailBinding } from './terrain/TerrainShading.js';
+import { CanopyShadows, CANOPY_SHADOW_SIZE } from './terrain/CanopyShadows.js';
 
 // GPU-side terrain data shared by every shader that needs ground height:
 // ocean (depth attenuation / hiding under land), shore waves, terrain mesh,
@@ -20,8 +21,7 @@ import { detailBinding } from './terrain/TerrainShading.js';
 //                         seabed rubble / the eroded beach scarp face on land (mipmapped)
 //   detailTexture  RGBA8  512^2 tileable detail heights (rock, soil, sand, fbm), see DetailTextures
 //   shadowHeightTexture R16F 512^2 (4 m) heights with max-mips (input of the sun shadow bake)
-//   sunShadowTexture    RGBA16F storage 512^2: 'shadow top' height and occluder distance toward the
-//                       key light, re-baked on the GPU when G.sunDir moves (updateSunShadow)
+//   sunShadowTexture    RGBA16F atlas: canopy coverage above, 512^2 hill shadow heights below.
 //
 // WGSL module (`terrainGPU.module`, prefix `terrain`), usable from any stage unless noted:
 //   terrainUvOf( xz: vec2f ) -> vec2f                   domain uv (0..1) of a world xz
@@ -53,7 +53,7 @@ function dataTexture( data, width, height, format, label, mips = false ) {
 
 export class TerrainGPU {
 
-	constructor( terrain, shoreField ) {
+	constructor( terrain, shoreField, vegetation = null ) {
 
 		this.terrain = terrain;
 		const res = terrain.res;
@@ -88,6 +88,7 @@ export class TerrainGPU {
 			shoreRes: [ 'f32', 1 ],
 			sunBake: [ 'vec3f', new Vector3( 0, 1, 0 ) ],
 			sunBaked: [ 'f32', 0 ], // 0 until the first bake: everything lit
+			canopyBaked: [ 'f32', 0 ],
 		}, { label: 'terrainParams' } );
 		// three-style handles (terOrigin / terSize / terSunBake / terSunBaked)
 		this.uOrigin = this.uniforms.fields.origin;
@@ -97,6 +98,7 @@ export class TerrainGPU {
 		this.shoreTexture = dataTexture( new Float32Array( [ 1e4, 0, 0, 0 ] ), 1, 1, 'rgba32float', 'terrainShoreField' );
 		if ( shoreField ) this.setShoreField( shoreField );
 		this._initSunShadow();
+		if ( vegetation ) this.canopyShadow = new CanopyShadows( terrain, vegetation, this.sunShadowTexture );
 
 		this.module = new ShaderModule( {
 			name: 'terrain',
@@ -135,7 +137,7 @@ export class TerrainGPU {
 
 		// nearest + textureLoad (manual bilinear in terrainSunShadowAt): no sampler needed, every lit
 		// material includes this lookup
-		this.sunShadowTexture = new Texture( { label: 'terrainSunShadow', width: SUN_N, height: SUN_N, format: 'rgba16float', usage: [ 'sample', 'storage' ] } );
+		this.sunShadowTexture = new Texture( { label: 'terrainSunShadow', width: CANOPY_SHADOW_SIZE, height: CANOPY_SHADOW_SIZE + SUN_N, format: 'rgba16float', usage: [ 'sample', 'storage', 'copyDst' ] } );
 		this.uSunBake = this.uniforms.fields.sunBake;
 		this.uSunBaked = this.uniforms.fields.sunBaked;
 		this._sunBaked = false;
@@ -176,7 +178,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		dt *= ${ SUN_GROWTH };
 		t += dt;
 	}
-	textureStore( terrainSunShadowOut, vec2u( gid.xy ), vec4f( top, occ, 0.0, 1.0 ) );
+	textureStore( terrainSunShadowOut, gid.xy + vec2u( 0u, ${ CANOPY_SHADOW_SIZE }u ), vec4f( top, occ, 0.0, 1.0 ) );
 }
 `,
 		} );
@@ -188,7 +190,9 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	updateSunShadow( renderer, force = false ) {
 
 		const L = G.sunDir.value;
-		if ( ! force && this._sunBaked && L.angleTo( this.uSunBake.value ) < 0.0015 ) return false;
+		const canopyBaked = this.canopyShadow?.update( L ) === true;
+		if ( canopyBaked ) this.uniforms.fields.canopyBaked.value = 1;
+		if ( ! force && this._sunBaked && L.angleTo( this.uSunBake.value ) < 0.0015 ) return canopyBaked;
 		this.uSunBake.value.copy( L );
 		this.sunShadowKernel.dispatch( [ SUN_N / 8, SUN_N / 8, 1 ] );
 		this._sunBaked = true;
@@ -280,19 +284,36 @@ fn terrainShoreSample( xz: vec2f ) -> vec4f {
 	return mix( mix( a, b, t.x ), mix( c, d, t.x ), t.y );
 }
 
+// The atlas keeps the 512 mipped hill bake and higher-resolution tree shade in one binding.
+fn terrainHillShadowUV( xz: vec2f ) -> vec2f {
+	let p = clamp( terrainUvOf( xz ) * ${ SUN_N }.0, vec2f( 0.5 ), vec2f( ${ SUN_N - 0.5 } ) );
+	return ( p + vec2f( 0.0, ${ CANOPY_SHADOW_SIZE }.0 ) ) / vec2f( textureDimensions( terrainSunShadowTex ) );
+}
+
+fn terrainCanopyShadow( xz: vec2f ) -> vec2f {
+	let size = ${ CANOPY_SHADOW_SIZE }.0;
+	let p = clamp( terrainUvOf( xz ) * size, vec2f( 0.5 ), vec2f( size - 0.5 ) );
+	return textureSampleLevel( terrainSunShadowTex, smpLinearClamp, p / vec2f( textureDimensions( terrainSunShadowTex ) ), 0.0 ).rg;
+}
+
 // 0 (in the terrain's shadow) .. 1 (lit) for a world position, soft penumbra that widens with the
 // occluder distance
+fn terrainShadowVisibility( height: f32, blocker: vec2f ) -> f32 {
+	let lowSun = ( 1.0 - smoothstep( 0.15, 0.55, frame.sunDir.y ) ) * ( 1.0 - frame.night );
+	let width = blocker.y * mix( 0.012, 0.028, lowSun ) + 0.35;
+	return mix( 1.0, smoothstep( -width, width, height - blocker.x ), terrainParams.sunBaked );
+}
+
 fn terrainSunShadowAt( P: vec3f ) -> f32 {
-	let N = f32( textureDimensions( terrainSunShadowTex ).x );
+	let N = ${ SUN_N }.0;
 	let st = clamp( terrainUvOf( P.xz ) * N - 0.5, vec2f( 0.0 ), vec2f( N - 1.001 ) );
-	let i = vec2i( floor( st ) );
+	let i = vec2i( floor( st ) ) + vec2i( 0, ${ CANOPY_SHADOW_SIZE } );
 	let t = fract( st );
 	let s = mix(
 		mix( textureLoad( terrainSunShadowTex, i, 0 ), textureLoad( terrainSunShadowTex, i + vec2i( 1, 0 ), 0 ), t.x ),
 		mix( textureLoad( terrainSunShadowTex, i + vec2i( 0, 1 ), 0 ), textureLoad( terrainSunShadowTex, i + vec2i( 1, 1 ), 0 ), t.x ),
 		t.y
 	);
-	let w = s.y * 0.012 + 0.35;
-	return mix( 1.0, smoothstep( -w, w, P.y - s.x ), terrainParams.sunBaked );
+	return terrainShadowVisibility( P.y, s.xy );
 }
 `;

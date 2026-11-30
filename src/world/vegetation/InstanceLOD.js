@@ -28,6 +28,7 @@ export class VegInstances {
 
 		const n = records.length;
 		this.count = n;
+		this.hidden = new Set();
 		this.px = new Float32Array( n );
 		this.py = new Float32Array( n );
 		this.pz = new Float32Array( n );
@@ -113,9 +114,9 @@ export class VegInstances {
 // A set of InstancedMeshes (e.g. palm wood + palm leaves) sharing instance buffers.
 export class LodLevel {
 
-	constructor( parts, capacity, lodRange ) {
+	constructor( parts, capacity, lodRange, minimum = MIN_CAPACITY ) {
 
-		this.capacity = Math.max( capacity, MIN_CAPACITY );
+		this.capacity = Math.max( capacity, minimum );
 		const cap = this.capacity;
 		this.instanceMatrix = new THREE.InstancedBufferAttribute( new Float32Array( cap * 16 ), 16 );
 		// iPos / iDat share one instanced vertex buffer
@@ -161,25 +162,28 @@ export class LodLevel {
 	// instance matrices (materials that place the instance from iPos / iDat alone)
 	fill( inst, list = null, n = inst.count, matrices = true ) {
 
-		n = Math.min( n, this.capacity );
+		let written = 0;
 		const M = this.instanceMatrix.array, B = this.iBuffer.array;
 		const im = inst.matrices, ip = inst.iPos, id = inst.iDat;
-		for ( let k = 0; k < n; k ++ ) {
+		for ( let k = 0; k < n && written < this.capacity; k ++ ) {
 
 			const i = list === null ? k : list[ k ];
+			if ( inst.hidden.has(i) ) continue;
+			const slot = written++;
 			if ( matrices ) {
 
-				const o16 = i * 16, d16 = k * 16;
+				const o16 = i * 16, d16 = slot * 16;
 				for ( let e = 0; e < 16; e ++ ) M[ d16 + e ] = im[ o16 + e ];
 
 			}
 
-			const o4 = i * 4, d8 = k * 8;
+			const o4 = i * 4, d8 = slot * 8;
 			B[ d8 ] = ip[ o4 ]; B[ d8 + 1 ] = ip[ o4 + 1 ]; B[ d8 + 2 ] = ip[ o4 + 2 ]; B[ d8 + 3 ] = ip[ o4 + 3 ];
 			B[ d8 + 4 ] = id[ o4 ]; B[ d8 + 5 ] = id[ o4 + 1 ]; B[ d8 + 6 ] = id[ o4 + 2 ]; B[ d8 + 7 ] = id[ o4 + 3 ];
 
 		}
 
+		n = written;
 		if ( matrices ) {
 
 			this.instanceMatrix.clearUpdateRanges();
@@ -203,6 +207,42 @@ export class LodLevel {
 
 	}
 
+}
+
+// Long-range palms keep their native frond geometry. Separate instance buffers let
+// the camera and refraction passes reject entire offshore stands before vertex shading.
+function tileFarLevel(parts, instances, range) {
+ const size=256,tiles=new Map(),meshes=[];
+ for(let i=0;i<instances.count;i++){
+  const key=Math.floor(instances.px[i]/size)+','+Math.floor(instances.pz[i]/size);
+  if(!tiles.has(key))tiles.set(key,[]);
+  tiles.get(key).push(i);
+ }
+ let triangles=0;
+ const levels=new Map();
+ for(const [key,ids] of tiles){
+  const tileParts=parts.map(part=>{
+   const geometry=new THREE.BufferGeometry(),source=part.geometry;
+   geometry.setIndex(source.index);
+   for(const [name,attr] of Object.entries(source.attributes))geometry.setAttribute(name,attr);
+   geometry.boundingSphere=source.boundingSphere?.clone()||null;
+   return {...part,geometry};
+  });
+  const level=new LodLevel(tileParts,ids.length,range,1);
+  level.fill(instances,ids,ids.length);
+  levels.set(key,level);
+  const bounds=new THREE.Box3(),point=new THREE.Vector3();
+  for(const i of ids)bounds.expandByPoint(point.set(instances.px[i],instances.py[i],instances.pz[i]));
+  const center=bounds.getCenter(new THREE.Vector3());
+  // Margin includes bending stems, crown span and the largest fully mature palm.
+  const radius=center.distanceTo(bounds.max)+32;
+  for(const mesh of level.meshes){mesh.boundingSphere=new THREE.Sphere(center.clone(),radius);mesh.frustumCulled=true;}
+  meshes.push(...level.meshes);triangles+=level.triangles;
+ }
+ return {meshes,count:instances.count,triangles,refresh(i){
+  const key=Math.floor(instances.px[i]/size)+','+Math.floor(instances.pz[i]/size);
+  const ids=tiles.get(key);levels.get(key).fill(instances,ids,ids.length);
+ }};
 }
 
 // One vegetation type: instances + near (dynamic) and optional far (static) levels.
@@ -243,9 +283,12 @@ export class VegType {
 
 		}
 
-		if ( far ) {
+		if ( far?.tiled ) {
+   this.far = tileFarLevel(far.parts,this.inst,new THREE.Vector3(nearRange,far.fade[0],far.fade[1]));
+   this.levels.push(this.far);
+  } else if ( far ) {
 
-			this.far = new LodLevel( far.parts, this.inst.count, new THREE.Vector3( nearRange, far.fade[ 0 ], far.fade[ 1 ] ) );
+   this.far = new LodLevel( far.parts, this.inst.count, new THREE.Vector3( nearRange, far.fade[ 0 ], far.fade[ 1 ] ) );
 			this.far.fill( this.inst );
 			this.levels.push( this.far );
 			if ( this.sortFar ) {
@@ -268,6 +311,16 @@ export class VegType {
 		}
 
 	}
+
+ hiddenRevision=0;
+
+ setHidden(i,hidden){
+  if(this.inst.hidden.has(i)===hidden)return;
+  if(hidden)this.inst.hidden.add(i);else this.inst.hidden.delete(i);
+  this.hiddenRevision++;
+  this.lastX=Infinity;this.farX=Infinity;
+  this.far?.refresh?.(i);
+ }
 
 	get meshes() {
 

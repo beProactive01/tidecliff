@@ -1,3 +1,4 @@
+import { GPU } from '../engine/gpu/GPU.js';
 import { Mesh, Vector2, Vector3 } from '../engine/index.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { CDLOD } from '../core/CDLOD.js';
@@ -37,7 +38,7 @@ export class Terrain {
 		const half = terrainData.size / 2;
 
 		this.lod = new CDLOD( {
-			gridSize, leafSize: 8, levels: 9,
+			gridSize, leafSize: 8, levels: Math.log2(terrainData.size / 8)+1,
 			heightBounds: ( x0, z0, x1, z1 ) => terrainData.boundsFor( x0, z0, x1, z1 ),
 			center: { x: - half, z: - half, size: terrainData.size },
 			rangeFactor,
@@ -66,6 +67,7 @@ export class Terrain {
 			},
 			attributes: { nodeData: 'vec4f' },
 		} );
+		if ( GPU.limits.maxSampledTexturesPerShaderStage < 17 ) mat.setDefine( 'NO_GROUND_BOUNCE', 1 );
 		this.params = { wetDarken: mat.uniforms.wetDarken };
 		this.uViewPos = mat.uniforms.viewPos;
 
@@ -135,11 +137,12 @@ const S = srgb;
 const TERRAIN_MATERIAL_WGSL = /* wgsl */`
 // meadow weight of the current fragment (written by the surface, read by the sun modulation)
 var<private> terMeadowW: f32 = 0.0;
+var<private> terCanopySun: f32 = 1.0;
 
 // tall grass shades itself when the sun is low (the meadow darkens and gains contrast)
 fn materialSunModulation( P: vec3f, N: vec3f ) -> vec3f {
 	let grass = mix( 1.0, smoothstep( -0.05, 0.45, frame.sunDir.y ) * 0.35 + 0.62, terMeadowW );
-	return vec3f( terrainSunShadowAt( P ) * grass );
+	return vec3f( terrainSunShadowAt( P ) * grass * terCanopySun );
 }
 
 // Travelling gust field in [0, 1] (VegNodes gustAt): noise of (worldXZ - windDir * t * speed),
@@ -164,6 +167,27 @@ fn terWetFoam( xz: vec2f, h: f32 ) -> vec2f {
 fn terDetail( uv: vec2f ) -> vec4f {
 	return textureSample( terrainDetailTex, smpAniso4Repeat, uv );
 }
+
+// One irregular flake per cell, with room for antialiasing before the cell edge.
+fn terGroundFlake( uv: vec2f, footprint: f32, stretched: f32 ) -> vec3f {
+	let cell = floor( uv );
+	var h = fract( vec3f( cell.xyx ) * vec3f( 0.1031, 0.11369, 0.13787 ) );
+	h += dot( h, h.yzx + 19.19 );
+	let seed = fract( ( h.xxy + h.yzz ) * h.zyx );
+	let center = ( seed.xy - 0.5 ) * 0.52;
+	let delta = fract( uv ) - 0.5 - center;
+	let dir = ( seed.xy - 0.5 ) + vec2f( 0.0001, 0.0 );
+	let axis = dir * inverseSqrt( max( dot( dir, dir ), 1e-9 ) );
+	let local = vec2f( dot( delta, axis ), dot( delta, vec2f( -axis.y, axis.x ) ) );
+	let distance = length( local * vec2f( 1.0, stretched + abs( local.x ) * 1.6 ) );
+	let aa = clamp( footprint * 0.52, 0.031, 0.082 );
+	let room = 0.497 - max( abs( center.x ), abs( center.y ) ) - aa;
+	let radius = min( mix( 0.085, 0.24, seed.z ), room );
+	let coverage = ( 1.0 - smoothstep( radius - aa, radius + aa, distance ) )
+		* ( 1.0 - smoothstep( 0.14, 0.48, footprint ) );
+	let ridge = 1.0 - smoothstep( 0.004, 0.095, abs( local.y + local.x * local.x * 0.55 ) );
+	return vec3f( coverage, seed.z, ridge );
+}
 `;
 
 const TERRAIN_SURFACE = /* wgsl */`
@@ -183,6 +207,7 @@ const TERRAIN_SURFACE = /* wgsl */`
 	let camDist = length( frame.cameraPos - p );
 	let dpx = dpdx( p ); let dpy = dpdy( p );
 	let fwY = fwidth( h );
+	let footprintXZ = max( length( dpx.xz ), length( dpy.xz ) );
 
 	// ---- deep seabed (seen through the water: no rock, land cover, swash or wind ripples),
 	// the same colour / relief / AO as the full path below, from 6 detail samples instead of ~17
@@ -236,7 +261,7 @@ const TERRAIN_SURFACE = /* wgsl */`
 		let clumps = ( dM.w - 0.5 ) * 0.5 + ( dN.y - 0.45 ) * 0.4 + ( macroB - 0.5 ) * 0.3;
 		let seagrassW = smoothstep( 0.3, 0.55, sp.z + clumps ) * underW * smoothstep( 0.3, 0.9, depth );
 		let swPerp = vec2f( -swDir.y, swDir.x );
-		let blades = terDetail( vec2f( dot( xz, swDir ) / 2.6, dot( xz, swPerp ) / 0.35 ) ).y;
+		let blades = terDetail( vec2f( dot( xz, swDir ) / 1.20 + .25*dM.w, dot( xz, swPerp ) / 0.62 + .18*dN.w ) ).y;
 		var meadow = mix( ${ S( 0.12, 0.16, 0.07 ) }, ${ S( 0.27, 0.29, 0.15 ) }, smoothstep( 0.35, 0.75, blades ) );
 		meadow = mix( meadow, ${ S( 0.24, 0.2, 0.11 ) }, smoothstep( 0.55, 0.8, dM.y + ( macroB - 0.5 ) * 0.4 ) * 0.5 );
 		// sparse at the fringe: sand shows between the blades; thinner, paler patches inside
@@ -261,7 +286,7 @@ const TERRAIN_SURFACE = /* wgsl */`
 		let waveR = rip3 * 0.012 * fade3 * smoothstep( -0.3, -0.9, h ) * ( 1.0 - seagrassW );
 		let megaR = rip2 * 0.035 * fade2 * fieldW * ( 1.0 - seagrassW );
 		let sandH = grain * 0.004 + grainF * 0.003 + waveR + megaR;
-		let seabedH = seagrassW * ( blades * 0.05 + 0.08 ) + rubbleW * ( dN.x * 0.07 + dF.x * 0.015 );
+		let seabedH = seagrassW * ( blades * 0.018 + 0.035 ) + rubbleW * ( dN.x * 0.07 + dF.x * 0.015 );
 		hdOut = sandH + seabedH;
 		outAO = nr.w * ( 1.0 - seagrassW * 0.3 ) * ( 1.0 - rubbleW * smoothstep( 0.55, 0.2, dN.x ) * 0.35 );
 		terMeadowW = 0.0;
@@ -352,6 +377,11 @@ const TERRAIN_SURFACE = /* wgsl */`
 		sand = mix( sand, ${ S( 0.84, 0.72, 0.55 ) }, smoothstep( 0.55, 0.8, dM.w + ( macroB - 0.5 ) * 0.6 ) * 0.45 );
 		sand = sand * ( ( dM.w - 0.5 ) * 0.16 + 1.0 ) * ( ( dN.w - 0.5 ) * 0.1 + 1.0 );
 		sand = sand * ( ( grain - 0.45 ) * 0.3 + 0.97 ) * ( ( grainF - 0.45 ) * 0.2 + 1.0 );
+		// Deposits in the upper beach are visible from across the bay, after grains have filtered out.
+		let deposit = dM.w * 0.48 + dN.w * 0.24 + macroB * 0.28;
+		let sandDrifts = smoothstep( 0.32, 0.69, deposit ) * smoothstep( 0.22, 1.4, h ) * landW;
+		let drift = mix( ${ S( 0.76, 0.66, 0.52 ) }, ${ S( 0.92, 0.84, 0.68 ) }, smoothstep( 0.25, 0.70, dM.y ) );
+		sand = mix( sand, drift, sandDrifts * 0.38 );
 		// disturbed / trodden patches: slightly darker, coarser sand (footfall, crabs, wind scour)
 		let trod = smoothstep( 0.52, 0.7, dN.y + ( dM.y - 0.5 ) * 0.6 ) * dryK;
 		sand = sand * ( 1.0 - trod * 0.07 );
@@ -402,7 +432,7 @@ const TERRAIN_SURFACE = /* wgsl */`
 			let clumps = ( dM.w - 0.5 ) * 0.5 + ( dN.y - 0.45 ) * 0.4 + ( macroB - 0.5 ) * 0.3;
 			seagrassW = smoothstep( 0.3, 0.55, sp.z + clumps ) * underW * smoothstep( 0.3, 0.9, depth );
 			let swPerp = vec2f( -swDir.y, swDir.x );
-			blades = terDetail( vec2f( dot( xz, swDir ) / 2.6, dot( xz, swPerp ) / 0.35 ) ).y;
+			blades = terDetail( vec2f( dot( xz, swDir ) / 1.20 + .25*dM.w, dot( xz, swPerp ) / 0.62 + .18*dN.w ) ).y;
 			var meadow = mix( ${ S( 0.12, 0.16, 0.07 ) }, ${ S( 0.27, 0.29, 0.15 ) }, smoothstep( 0.35, 0.75, blades ) );
 			meadow = mix( meadow, ${ S( 0.24, 0.2, 0.11 ) }, smoothstep( 0.55, 0.8, dM.y + ( macroB - 0.5 ) * 0.4 ) * 0.5 );
 			// sparse at the fringe: sand shows between the blades; thinner, paler patches inside
@@ -485,6 +515,11 @@ const TERRAIN_SURFACE = /* wgsl */`
 			jungle = mix( jungle, canopy, canopyW );
 		}
 		var ground = mix( lawn, jungle, jungleW );
+		// Exposed earth between vegetation keeps a metre-scale ochre/umber pattern beneath the grit.
+		let mineralSoil = smoothstep( 0.46, 0.70, dM.y * 0.50 + macroB * 0.32 + dN.w * 0.18 );
+		let soilReveal = mineralSoil * ( 1.0 - jungleW * 0.66 ) * ( 1.0 - sandW ) * landW;
+		let soilTone = mix( ${ S( 0.24, 0.205, 0.15 ) }, ${ S( 0.44, 0.35, 0.24 ) }, dM.x * 0.65 + dN.z * 0.35 );
+		ground = mix( ground, soilTone, soilReveal * 0.60 );
 		// around the bare rock: dark humus, stones and moss, with the surrounding plants creeping
 		// in (a soft, noisy band; no speckle)
 		let creepIn = smoothstep( 0.4, 0.75, dM.w + ( dN.y - 0.45 ) * 0.5 + ( macroB - 0.5 ) * 0.3 );
@@ -555,7 +590,9 @@ const TERRAIN_SURFACE = /* wgsl */`
 		// damp sand below the berm: darker in mottled, drying patches even when the swash has not
 		// reached it lately
 		let dampMottle = smoothstep( 0.3, 0.7, dM.w + ( dN.y - 0.45 ) * 0.6 + ( macroB - 0.5 ) * 0.4 );
-		let damp = smoothstep( 1.7, 0.5, h + dM.w * 0.3 ) * sandW * mix( 0.22, 0.5, dampMottle );
+  // A wider low-contrast wet-to-dry band wraps the curve of the visible beach.
+  let tidalEdge = h - frame.seaLevel + ( macroB - 0.5 ) * 0.26 + ( dM.w - 0.5 ) * 0.12;
+  let damp = smoothstep( 1.78, 0.18, tidalEdge ) * sandW * mix( 0.30, 0.63, dampMottle );
 		// sand dries in mottled patches; backwash leaves faint rills down the slope
 		let mottle = smoothstep( 0.25, 0.75, dM.w + ( dN.y - 0.45 ) * 0.5 );
 		let dryEdge = smoothstep( 0.0, 0.6, wet ) * smoothstep( 1.0, 0.6, wet );
@@ -578,6 +615,43 @@ const TERRAIN_SURFACE = /* wgsl */`
 		if ( residue > 0.0 ) { residue *= smoothstep( 0.42, 0.18, terDetail( ${ rot2( 'xz', 0.4 ) } / 0.9 ).x ) * 0.7 + 0.3; }
 		albedo = mix( albedo, ${ S( 0.88, 0.9, 0.9 ) }, residue );
 
+		// Fine mineral grains, contrasting shell chips and pressed leaf litter share the same
+		// world-space footprint. Resolve them on nearby surfaces and filter them out during travel.
+		let closeGround = ( 1.0 - smoothstep( 11.0, 34.0, camDist ) ) * landW * notRock * ( 1.0 - scarpW );
+		let beachDetail = closeGround * sandW;
+		let soilDetail = closeGround * ( 1.0 - sandW ) * mix( 0.62, 1.0, max( jungleW, pathW ) );
+		var microHeight = 0.0;
+		var microRoughness = 0.0;
+		if ( closeGround > 0.0 ) {
+			let shellScale = 17.0;
+			let grainWarp = vec2f( dF.y + dN.w, dF.w - dN.y ) * 1.65;
+			let grit = terGroundFlake( ${ rot2( 'xz', 0.67 ) } * shellScale + grainWarp, footprintXZ * shellScale * 1.10, 1.12 );
+			let scattered = smoothstep( 0.17, 0.66, grit.y * 0.55 + dN.w * 0.45 );
+			let brokenShell = smoothstep( 0.70, 0.90, grit.y );
+			let shellWeight = grit.x * scattered * beachDetail * mix( 0.52, 0.82, wrackBand ) * ( 1.0 - wetK * 0.72 );
+			let mineral = mix( ${ S( 0.52, 0.39, 0.30 ) }, ${ S( 0.92, 0.86, 0.73 ) }, smoothstep( 0.36, 0.80, grit.y ) );
+			let shellColor = mix( mineral, ${ S( 1.0, 0.96, 0.86 ) }, brokenShell );
+			let poreFade = 1.0 - smoothstep( 0.012, 0.067, footprintXZ );
+			let pores = ( dF.z - 0.48 ) * 0.48 + ( dN.z - 0.48 ) * 0.22;
+			albedo *= 1.0 + pores * beachDetail * poreFade * ( 1.0 - wetK * 0.58 );
+			albedo = mix( albedo, shellColor, shellWeight );
+
+			let leafScale = 7.4;
+			let flake = terGroundFlake( ${ rot2( 'xz', 1.10 ) } * leafScale + grainWarp * 0.71, footprintXZ * leafScale * 1.13, 2.05 );
+			let litterPatch = smoothstep( 0.40, 0.73, dM.y * 0.66 + dN.w * 0.34 );
+			let leafWeight = flake.x * soilDetail * ( 0.26 + litterPatch * 0.72 ) * ( 1.0 - pathW * 0.75 );
+			let leafColor = mix( ${ S( 0.33, 0.23, 0.12 ) }, ${ S( 0.63, 0.44, 0.22 ) }, flake.y );
+			let soilNoise = ( dF.y - 0.43 ) * 0.40 + ( dN.y - 0.47 ) * 0.32;
+			let pathGrit = ( 1.0 - smoothstep( 0.60, 0.86, grit.y ) ) * grit.x * scattered * soilDetail * pathW;
+			albedo *= 1.0 + soilNoise * soilDetail * poreFade;
+			albedo = mix( albedo, leafColor * mix( 0.75, 1.19, flake.z ), leafWeight * 0.76 );
+			albedo = mix( albedo, mineral, pathGrit * 0.46 );
+
+			microHeight = pores * beachDetail * poreFade * 0.004 + shellWeight * 0.0036
+				+ leafWeight * ( 0.002 + flake.z * 0.002 ) + pathGrit * 0.004;
+			microRoughness = -shellWeight * brokenShell * 0.20 - leafWeight * 0.12 + wetK * pores * beachDetail * poreFade * 0.18;
+		}
+
 		// ---- roughness
 		var rough = mix( 0.88, 0.93, sandW );
 		rough = mix( rough, 0.9, pathW );
@@ -587,17 +661,19 @@ const TERRAIN_SURFACE = /* wgsl */`
 		rough = mix( rough, 0.7, residue );
 		rough = mix( rough, 0.75, underW );
 		rough = mix( rough, 0.94, scarpW );
-		outRough = rough;
+		outRough = clamp( rough + microRoughness, 0.10, 0.98 );
 
 		// ---- micro relief for the normal
 		let windR = rip1 * 0.005 * windK;
 		let waveR = rip3 * 0.012 * fade3 * smoothstep( -0.3, -0.9, h ) * ( 1.0 - seagrassW );
 		let megaR = rip2 * 0.035 * fade2 * fieldW * ( 1.0 - seagrassW );
-		let sandH = ( grain * 0.004 + grainF * 0.003 + pebW * 0.004 + windR + waveR + megaR ) * ( 1.0 - wet * 0.6 )
+		let driftH = ( dM.z - 0.45 ) * sandDrifts * 0.11;
+		let sandH = ( grain * 0.004 + grainF * 0.003 + pebW * 0.004 + driftH + windR + waveR + megaR ) * ( 1.0 - wet * 0.6 )
 			+ rill * 0.006 * rillK;
 		// seagrass canopy stands proud of the sand with a ragged scarp; rubble is knobbly
-		let seabedH = seagrassW * ( blades * 0.05 + 0.08 ) + rubbleW * ( dN.x * 0.07 + dF.x * 0.015 );
-		let groundH = dN.y * mix( 0.05, 0.035, jungleW ) + dF.y * 0.012 + dM.y * 0.045 + canopyH * canopyW * 2.5
+		let seabedH = seagrassW * ( blades * 0.018 + 0.035 ) + rubbleW * ( dN.x * 0.07 + dF.x * 0.015 );
+		let soilHeight = dN.y * mix( 0.05, 0.035, jungleW ) * ( 1.0 - soilDetail * 0.33 );
+		let groundH = soilHeight + dF.y * 0.012 + dM.y * 0.045 + canopyH * canopyW * 2.5
 			+ clump * 0.12 * ( 1.0 - jungleW ) + comb * 0.03 * ( 1.0 - jungleW );
 		let screeH = dN.z * 0.04 + dM.x * 0.06;
 		let dirtH = dN.z * 0.012 + dN.y * 0.01;
@@ -605,19 +681,53 @@ const TERRAIN_SURFACE = /* wgsl */`
 		hd = mix( hd, sandH + seabedH, max( sandW, underW * notRock ) );
 		hd = mix( hd, rockHd, rockW );
 		hd = mix( hd, scarpH, scarpW );
-		hdOut = hd;
+		hdOut = hd + microHeight;
 
 		// ---- ambient occlusion: baked horizon + cavity, plus litter / crevices / seagrass canopy
 		let aoDetail = mix( 1.0, dN.y * 0.5 + 0.7, jungleW * ( 1.0 - sandW ) * notRock * landW )
 			* mix( 1.0, smoothstep( 0.2, 0.7, clump ) * 0.35 + 0.65, meadowW );
 		outAO = nr.w * aoDetail * ( 1.0 - seagrassW * 0.3 ) * ( 1.0 - rubbleW * smoothstep( 0.55, 0.2, dN.x ) * 0.35 )
 			* mix( 1.0, smoothstep( 0.15, 0.6, canopyH ) * 0.6 + 0.4, canopyW );
-
 		albedoOut = albedo;
+
+		// Use the same rock and drainage cues at the shoreline and on distant hills.
+		// A second broad albedo would cover the strata and make the hills read as flat paint.
+		let hillside = landW * ( 1.0 - sandW ) * ( 1.0 - pathW ) * ( 1.0 - scarpW ) * smoothstep( 1.6, 8.0, h );
+		if ( hillside > 0.002 ) {
+			let strike = vec2f( 0.86, 0.51 );
+			let dip = vec2f( -0.51, 0.86 );
+			let layerUV = vec2f( dot( xz, strike ) / 19.0, ( h + dot( xz, dip ) * 0.15 ) / 8.0 );
+			let dx = vec2f( dot( dpx.xz, strike ) / 19.0, ( dpx.y + dot( dpx.xz, dip ) * 0.15 ) / 8.0 );
+			let dy = vec2f( dot( dpy.xz, strike ) / 19.0, ( dpy.y + dot( dpy.xz, dip ) * 0.15 ) / 8.0 );
+			let layer = textureSampleGrad( terrainDetailTex, smpAniso4Repeat, layerUV, dx, dy );
+			let bed = layer.w * 0.65 + streak * 0.35;
+			let erosion = smoothstep( 0.31, 0.64, macroB * 0.35 + dM.x * 0.27 + bed * 0.38 );
+			let weathering = smoothstep( 0.37, 0.70, layer.x * 0.46 + bed * 0.54 );
+			let stone = max( rockW * 0.55, smoothstep( 0.075, 0.37, slope + nr.z * 0.11 ) * erosion );
+			let exposed = stone * ( 1.0 - gully * 0.75 ) * hillside;
+			let shale = mix( ${ S( 0.29, 0.255, 0.23 ) }, ${ S( 0.58, 0.52, 0.44 ) }, weathering );
+			let warmClay = mix( shale, ${ S( 0.49, 0.34, 0.23 ) }, smoothstep( 0.52, 0.74, dM.w ) * ( 1.0 - rockW ) * 0.48 );
+
+			let crowns = smoothstep( 0.34, 0.67, macroB * 0.57 + dM.w * 0.23 + canopyH * 0.20 );
+			let canopyContrast = mix( vec3f( 0.82, 0.87, 0.87 ), vec3f( 1.26, 1.17, 0.95 ), crowns );
+			let forest = hillside * jungleW * ( 1.0 - stone ) * 0.79;
+			albedoOut = mix( albedoOut, albedoOut * canopyContrast, forest );
+			albedoOut = mix( albedoOut, warmClay * mix( 0.76, 1.07, bed ), exposed * 0.79 );
+			hdOut += ( ( layer.x - 0.5 ) * 0.60 + ( bed - 0.5 ) * 0.38 ) * exposed;
+		}
 
 	}
 
 	outN = terrainPerturbNormal( p, N0, hdOut, 1.0 );
+
+	// Near tree geometry still owns the detailed shadows. Fade into the terrain
+	// footprint as the canopy changes into cards, without extending the cascades.
+	if ( terrainParams.canopyBaked > 0.5 && h > frame.seaLevel && camDist > 47.0 && camDist < 2800.0 ) {
+		let weight = smoothstep( 47.0, 95.0, camDist ) * ( 1.0 - smoothstep( 2450.0, 2800.0, camDist ) );
+		let shade = terrainCanopyShadow( xz ) * weight * smoothstep( 0.0, 0.38, h - frame.seaLevel );
+		terCanopySun = 1.0 - shade.x * 0.91;
+		outAO *= 1.0 - shade.y * 0.44;
+	}
 
 	s.albedo = albedoOut;
 	s.roughness = outRough;

@@ -24,7 +24,7 @@
 export const PATTERN = {
 	silverside: 0, chromis: 1, grunt: 2, yellowtail: 3, tang: 4, sergeant: 5, wrasse: 6, parrot: 7,
 	angel: 8, barracuda: 9, redSnapper: 10, grouper: 11, tuna: 12, mahi: 13, mullet: 14, needlefish: 15,
-	jack: 16, tarpon: 17, stingray: 18, eagleRay: 19, turtle: 20,
+	jack: 16, tarpon: 17, stingray: 18, eagleRay: 19, turtle: 20, clownfish: 21, butterflyfish: 22, blacktip: 23, nurseshark: 24,
 };
 
 const spiny = ( from, to, rays, h, rake, notch = 0.16 ) => ( { from, to, rays, spiny: true, h, rake, notch } );
@@ -346,9 +346,44 @@ export const SPECIES = {
 
 };
 
+// Reef fish share the native swim rig. Shape and skin stay identical across LODs.
+SPECIES.clownfish = {
+ ...SPECIES.sergeant, pattern: PATTERN.clownfish, body: .81,
+ caudal: {...SPECIES.sergeant.caudal, shape:'rounded', len:.19, span:.105},
+ metal:.04, irid:.08,
+};
+SPECIES.butterflyfish = {
+ ...SPECIES.tang, pattern:PATTERN.butterflyfish, body:.83,
+ top: [[0,.006],[.12,.04],[.24,.18],[.48,.24],[.67,.20],[.85,.10],[1,.035]],
+ bot: [[0,.008],[.13,.035],[.28,.16],[.52,.20],[.77,.13],[1,.035]],
+ eye:{u:.20,y:.07,r:.025}, caudal:{...SPECIES.tang.caudal,shape:'truncate',len:.17,span:.108,fork:.91},
+};
+SPECIES.blacktip = {
+ ...SPECIES.barracuda, pattern:PATTERN.blacktip, body:.77, scales:.002, scaleVis:0, metal:.03, irid:0,
+ top:[[0,.009],[.06,.023],[.20,.064],[.40,.082],[.64,.065],[.82,.036],[1,.018]],
+ bot:[[0,.006],[.09,.018],[.22,.058],[.44,.065],[.70,.04],[1,.015]],
+ wid:[[0,.008],[.08,.047],[.23,.069],[.44,.072],[.68,.051],[1,.015]],
+ mouth:{corner:.14,y:-.028,tip:-.007,protrude:0},eye:{u:.13,y:.012,r:.010},
+ dorsal:[soft(.37,.58,13,[[0,.008],[.32,.145],[.48,.10],[1,.009]],[.35,.8]),
+         soft(.76,.85,7,[[0,.005],[.35,.04],[1,.005]],[.4,.75])],
+ pectoral:{u:.27,y:-.026,len:.235,base:.060,rays:12,shape:'pointed',spread:.88},
+ caudal:{shape:'heterocercal',len:.23,span:.14,fork:.28,rays:19},
+};
+SPECIES.nurseshark = {
+ ...SPECIES.blacktip,pattern:PATTERN.nurseshark,
+ dorsal:[soft(.57,.72,12,[[0,.005],[.32,.082],[.65,.071],[1,.008]],[.35,.62]),
+         soft(.75,.87,9,[[0,.005],[.35,.06],[1,.005]],[.32,.58])],
+ wid:[[0,.026],[.06,.068],[.20,.085],[.40,.084],[.68,.05],[1,.016]],
+ caudal:{...SPECIES.blacktip.caudal,len:.26,span:.092},
+};
+
 // Skin colours (sRGB): back, flank, belly, fins, fin edges; the shader adds the species'
 // markings (stripes, bars, spots) on top.
 export const SKIN = {
+ clownfish:{back:0xd66016,flank:0xff8425,belly:0xffb552,fin:0xfe8b31,edge:0x322d30,rough:.42},
+ butterflyfish:{back:0xeac028,flank:0xffdc43,belly:0xffe995,fin:0xe9b823,edge:0xf7db76,rough:.44},
+ blacktip:{back:0x475c60,flank:0x83918b,belly:0xe5e8d8,fin:0x74847f,edge:0x333e41,rough:.54},
+ nurseshark:{back:0x716243,flank:0x998460,belly:0xc6b38a,fin:0x8a7656,edge:0x716445,rough:.59},
 	silverside: { back: 0x6d8a7a, flank: 0xc4ccce, belly: 0xe6eaea, fin: 0xa8b4ae, edge: 0x98a4a0, rough: 0.3 },
 	chromis: { back: 0x173a78, flank: 0x2764b8, belly: 0x5588c4, fin: 0x2d62b0, edge: 0x0c1424, rough: 0.4 },
 	grunt: { back: 0xa88a2c, flank: 0xdcbc3a, belly: 0xe6ddb0, fin: 0xd8ac30, edge: 0xc89a24, rough: 0.4 },
