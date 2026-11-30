@@ -2463,12 +2463,21 @@ body {
 }
 
 .tw-start-title {
-	margin-right: -0.42em;
+	margin: 0 -0.12em 0 0;
 	font-size: clamp(30px, 4.6vw, 64px);
 	font-weight: 600;
-	letter-spacing: 0.42em;
+	letter-spacing: 0.12em;
 	line-height: 1.05;
 	text-shadow: 0 2px 30px rgba(0, 0, 0, 0.5);
+}
+
+.tw-start-subtitle {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.24em;
+	text-transform: uppercase;
+	color: var(--tw-sun);
 }
 
 .tw-start-cta {

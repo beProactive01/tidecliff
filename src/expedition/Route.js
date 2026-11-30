@@ -2,7 +2,7 @@ import {headlandSites} from './Headland.js';
 import {story} from './Story.js';
 import catalog from './Catalog.js';
 import {islands} from './Archipelago.js';
-export const chapters=['序章 · 初望屿','第一章 · 港口回声','第二章 · 断路','第三章 · 空船','第四章 · 潮下信号','第五章 · 触礁之夜','第六章 · 黑岬','第七章 · 雾中双台','第八章 · 最后一盏灯'];
+export const chapters=['序章 · 初望屿','第一章 · 港口回声','第二章 · 断路','第三章 · 空船','第四章 · 潮下信号','第五章 · 触礁之夜','第六章 · 黑岬','第七章 · 雾中双台','第八章 · 回到灯塔'];
 const points=[];
 function site(id,name,x,z,chapter,kind,detail,options={}){
  const p={id,name,x,z,chapter,kind,detail:detail||story[id]||catalog.notes[id],...options};points.push(p);return p;

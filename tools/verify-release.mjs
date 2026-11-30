@@ -27,7 +27,7 @@ for(const ending of [0,1]){
 const base=${JSON.stringify(root)};
 const {playVoyage}=await import(base+'tools/check-playthrough.mjs'),{navigatorFor}=await import(base+'tools/walk-route.mjs');
 const {recipeList,pieces}=await import(base+'src/expedition/Voyage.js');
-const space=await taskSpace('潮崖发行包连续走查'),page=space.page('p1');
+const space=await taskSpace('海岛上的日子发行包连续走查'),page=space.page('p1');
 const start=async()=>{await page.goto(${JSON.stringify(url)});await page.waitForFunction(()=>window.__ui?.startEl?.classList.contains('is-on'),undefined,{timeout:180000});await page.click('loc=css:[data-mode=story]');};
 await start();
 await page.evaluate(({walk,run,options})=>{

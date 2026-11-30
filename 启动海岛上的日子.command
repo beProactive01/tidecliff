@@ -29,7 +29,7 @@ for i in {1..80}; do
  if ! kill -0 "$server" 2>/dev/null; then print '本地服务启动失败。'; read -k 1; exit 1; fi
  if curl -fsS --max-time 1 "$url" 2>/dev/null | grep -Fq "$asset"; then
   open "$url"
-  print "潮崖已打开，地址 $url 。请保留终端窗口，退出后可以关闭。"
+  print "《海岛上的日子》已打开，地址 $url 。请保留终端窗口，退出后可以关闭。"
   if (( port != 5193 )); then print '默认端口已被占用。浏览器按端口分别保存航海日志。'; fi
   wait "$server"
   exit $?

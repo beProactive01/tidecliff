@@ -1,12 +1,12 @@
-# 潮崖 · 最后一盏灯
+# 海岛上的日子 · Saltwater Days
 
 [English README](README.en.md)
 
 你在初望屿的南滩醒来，身边只有一封搁浅的信。给渡船打出信号，在白墙港备齐工具，再沿海图驶向盐田、沉船和停转的灯塔。
 
-**《潮崖》是基于 Daniel Greenheck 的 [Tidewater](https://github.com/dgreenheck/tidewater) 二次开发的第一人称浏览器群岛探险游戏。** 它沿用 Tidewater 的 WebGPU/WGSL 渲染和海洋模拟，加入了中文剧情、群岛地图、采集制作、营地建造和航海调查。游戏目前处于试玩阶段。
+**《海岛上的日子》是一款第一人称浏览器海岛生存建造游戏，基于 Daniel Greenheck 的 [Tidewater](https://github.com/dgreenheck/tidewater) 二次开发。** 它沿用 Tidewater 的 WebGPU/WGSL 渲染和海洋模拟，加入了中文剧情、群岛地图、采集制作、营地建造和航海调查。游戏目前处于试玩阶段。
 
-![《潮崖》实机短片，依次展示海港、初望屿、浅礁与黄昏海岸](docs/media/tidecliff-gameplay.gif)
+![《海岛上的日子》实机短片，依次展示海港、初望屿、浅礁与黄昏海岸](docs/media/tidecliff-gameplay.gif)
 
 ## 游戏内容
 

@@ -1939,7 +1939,7 @@ export class UI {
 		this.sparkEl = stats.querySelector( '.tw-spark' );
 
 		const brand = h( 'div', 'tw-brand' );
-		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">潮崖</span>`;
+		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">海岛上的日子</span>`;
 		this.modeEl = h( 'div', 'tw-mode is-empty', { role: 'status' } );
 		this.modeIco = h( 'span', 'tw-mode-ico' );
 		this.modeText = h( 'span', 'tw-mode-text' );
@@ -2189,7 +2189,8 @@ export class UI {
 		el.innerHTML = `
 			<div class="tw-start-inner">
 				${ brandMark( 'tw-start-mark' ) }
-				<div class="tw-start-title">潮 崖</div>
+				<h1 class="tw-start-title">海岛上的日子</h1>
+				<p class="tw-start-subtitle" lang="en">Saltwater Days</p>
 				<div class="tw-start-paths">
 					<button type="button" class="tw-start-cta" data-mode="beginner">
 						<strong>新手开局</strong><small>采集、制作、扎营</small>

@@ -28,7 +28,8 @@ const near=(x,z,p)=>Math.hypot(x-p.x,z-p.z);
 const groundHoppers=new Set([36,37,38,52]);
 const waders=new Set([54,55]);
 const flightHeight={53:15,54:6,55:4,56:1.8,57:22,58:6};
-const strideFor=id=>id<=35?.14:waders.has(id)?.34:.24;
+const landCrab=46;
+const strideFor=id=>id===landCrab?.18:id<=35?.14:waders.has(id)?.34:.24;
 const clamp01=v=>Math.max(0,Math.min(1,v));
 export class Fieldwork{
  constructor(game){
@@ -120,10 +121,12 @@ export class Fieldwork{
     obj.animateFauna(a.clip,dt,speed);
    }
    if(a.walking)for(const limb of a.walking){
-    const side=limb.name[7]==='R'?1:-1,phase=Number(limb.name.at(-1))*2.1+side*1.5;
-    const motion=sleeping?0:Math.min(.38,len*.65);
-    limb.rotation.y=side*motion*Math.sin(t*8+phase);
-    limb.rotation.z=side*motion*.62*Math.max(0,Math.cos(t*8+phase));
+    const side=limb.name[7]==='R'?1:-1,index=Number(limb.name.at(-1));
+    const crab=id===landCrab;
+    const phase=crab?stepPhase*2*Math.PI+(index+(side>0?1:0))*Math.PI:t*8+index*2.1+side*1.5;
+    const motion=sleeping?0:crab?.30*effort:Math.min(.38,len*.65);
+    limb.rotation.y=side*motion*Math.sin(phase);
+    limb.rotation.z=side*motion*.62*Math.max(0,Math.cos(phase));
    }
    for(let j=0;j<a.legs.length;j++)if(a.legs[j]){
     const {limb,y}=a.legs[j],phase=(stepPhase+(j<2?0:.5))%1;
@@ -166,12 +169,22 @@ export class Fieldwork{
    if(bat&&sleeping){a.wasVisible=false;a.present=false;a.obj.visible=false;continue;} // Out of sight in a canopy or a cave roost.
    const tideAction=shoreActivity(id,.46*Math.sin(s.clock/84));
    const danger=near(a.x,a.z,p);let tx=a.hx,tz=a.hz;
+   if(id===landCrab){
+    // Hold the retreat point until the player leaves the home patch.
+    if(d>4&&danger>3.6)a.crabRetreat=null;
+    if(!sleeping&&danger<2.4&&(!a.crabRetreat||near(a.crabRetreat.x,a.crabRetreat.z,p)<1.45)){
+     const dx=danger>.01?(a.x-p.x)/danger:1,dz=danger>.01?(a.z-p.z)/danger:0;
+     a.crabRetreat={x:a.x+dx*2.6,z:a.z+dz*2.6};
+    }
+   }
    if(stationary){a.mode=id>=76?'礁面附着':id>=59?'沿光生长':'潮池觅食';}
    else if(sleeping){const cover=refuge(a);tx=cover.x;tz=cover.z;a.mode='在掩体里休息';}
    else if(a.boss&&s.clock<(a.restUntil||0)){a.mode='返回领地深处';}
    else if(a.boss&&danger<7){
     a.alert=(a.alert||0)+step;a.mode=a.alert<1.65?'抬头示警':'短距离驱离';
     if(a.alert>1.65&&d<8&&Math.abs(p.y-a.y)<1.8){tx=p.x;tz=p.z;if(danger<2&&s.clock>a.cool){s.health=Math.max(2,s.health-9);a.cool=s.clock+5;game.book.feedback('退到视线以外或登上岩台，领地动物会停追。');}}
+   }else if(id===landCrab&&a.crabRetreat){
+    ({x:tx,z:tz}=a.crabRetreat);a.mode='退向掩体';
    }else if(danger<(id===43?7:id===44?5:2.4)){
     a.mode=fly?'惊飞':id===43?'折返灌丛':id===29?'缩回石缝':'退向掩体';
     const dx=(a.x-p.x)/(danger||1),dz=(a.z-p.z)/(danger||1);tx+=dx*4+Math.sin(t*5)*.7;tz+=dz*4;
@@ -201,7 +214,7 @@ export class Fieldwork{
    const airborne=fly&&!sleeping&&(!waders.has(id)||t<(a.flightUntil??0));
    const grounded=!wet&&!airborne&&!stationary;
    const retreat=danger<(id===43?7:id===44?5:2.4)&&!sleeping;
-   const groundSpeed=id===43?(retreat?2.2:.90):id>=32&&id<=39?.37:waders.has(id)?.56:groundHoppers.has(id)?.40:.75;
+   const groundSpeed=id===landCrab?(a.crabRetreat?.48:.20):id===43?(retreat?2.2:.90):id>=32&&id<=39?.37:waders.has(id)?.56:groundHoppers.has(id)?.40:.75;
    const speed=stationary?0:a.boss?1.4:airborne?(id===53?5.3:id===57?4.7:waders.has(id)?3.6:1.9):groundSpeed;
    const dx=tx-a.x,dz=tz-a.z;
    const len=Math.hypot(dx,dz),f=Math.min(1,step*speed/(len||1));
@@ -224,7 +237,14 @@ export class Fieldwork{
    if(!a.wasVisible){a.obj.position.set(a.x,a.y,a.z);a.drawX=a.x;a.drawZ=a.z;a.obj.rotation.y=Math.atan2(dx,dz);}
    a.wasVisible=a.obj.visible;
    a.motion={sleeping,len,airborne,grounded,fromX:a.drawX,fromZ:a.drawZ,started:t,duration:step};
-   if(!stationary&&len>.12)a.heading=Math.atan2(dx,dz);
+   if(!stationary&&len>.12){
+    let heading=Math.atan2(dx,dz);
+    if(id===landCrab){
+     const old=a.heading??heading;
+     heading+=Math.sin(old-heading)>=0?Math.PI/2:-Math.PI/2;
+    }
+    a.heading=heading;
+   }
    if([36,37,38,43,44,45].includes(id)){
     const yaw=a.heading??0, sn=Math.sin(yaw),cs=Math.cos(yaw), span=id<39?.09:.30;
     const slope=(dx,dz)=>(game.art.ground(a.x+dx,a.z+dz)-game.art.ground(a.x-dx,a.z-dz))/(2*span);

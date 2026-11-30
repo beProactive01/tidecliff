@@ -91,7 +91,7 @@ These are published techniques. No code from the papers is included.
 The cloud noise, lighting and sampling scheme (`src/sky/Clouds.js`) is adapted from DRG Software Solutions'
 own *Sky Pro WebGPU*. It is published here under this repository's MIT license by its copyright holder.
 
-## Tidecliff browser assets
+## Saltwater Days browser assets
 
 The browser build uses the models, textures and detail levels listed in
 [`public/models/tidecliff/SOURCES.json`](public/models/tidecliff/SOURCES.json). See the
@@ -104,7 +104,7 @@ sources, including material inherited from the earlier Tidecliff prototype.
 - [Bat | Kelelawar](https://sketchfab.com/3d-models/bat-kelelawar-01a0487f34fd4c6598159d2c55259dca) by denys4624, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Reposed the body for flight, reduced polygons and authored a weighted five-joint flight cycle.
 - [Cane Toad](https://sketchfab.com/3d-models/none-12fa30dcf033449e9ded127ab03903f6) by RISD Nature Lab, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Removed the exhibit base and optimized the scan for the forest floor.
 - [Scots pine](https://tevy.dev/models/scots-pine) by Tevy, [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/). Decoded geometry and textures for use as a pine-family canopy reference.
-- The Tidecliff boar adapts the [Tevy pig](https://tevy.dev/models/pig), CC0 1.0, with a locally painted 2048px coat, skin-weighted bristles and tusks.
+- The Saltwater Days boar adapts the [Tevy pig](https://tevy.dev/models/pig), CC0 1.0, with a locally painted 2048px coat, skin-weighted bristles and tusks.
 
 ### 随身行囊与日志插图
 

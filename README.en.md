@@ -1,10 +1,10 @@
-# Tidecliff: The Last Light
+# Saltwater Days
 
 [中文 README](README.md)
 
 You wake on the south beach of First Isle with a washed-up letter. Signal a ferry, stock up at Whitewall Harbor, and follow the chart past salt pans, shipwrecks, and a lighthouse that has gone dark.
 
-**Tidecliff is a first-person island adventure for the browser, built on Daniel Greenheck's [Tidewater](https://github.com/dgreenheck/tidewater).** It extends Tidewater's WebGPU/WGSL renderer and ocean simulation with a Chinese-language story, a new archipelago, gathering, crafting, camp building, and coastal surveys. The game is currently a playtest build.
+**Saltwater Days is a first-person island survival and base-building game for the browser, built on Daniel Greenheck's [Tidewater](https://github.com/dgreenheck/tidewater).** It extends Tidewater's WebGPU/WGSL renderer and ocean simulation with a Chinese-language story, a new archipelago, gathering, crafting, camp building, and coastal surveys. The game is currently a playtest build.
 
 ![In-game footage of Whitewall Harbor, First Isle, a shallow reef, and the coast at dusk](docs/media/tidecliff-gameplay.gif)
 
@@ -49,4 +49,4 @@ See the [playtest guide in Chinese](试玩说明.md) for more controls. Use `npm
 
 ## Upstream and licensing
 
-Tidecliff is based on this [Tidewater source snapshot](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef) and retains the upstream [MIT licence and copyright notice](LICENSE). Third-party models, textures, fonts, and recordings retain their respective licences. See the [credits](CREDITS.md) and [browser model source manifest](public/models/tidecliff/SOURCES.json).
+Saltwater Days is based on this [Tidewater source snapshot](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef) and retains the upstream [MIT licence and copyright notice](LICENSE). Third-party models, textures, fonts, and recordings retain their respective licences. See the [credits](CREDITS.md) and [browser model source manifest](public/models/tidecliff/SOURCES.json).
