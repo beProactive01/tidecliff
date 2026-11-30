@@ -1,5 +1,8 @@
 #!/bin/zsh
 cd "${0:A:h}" || exit 1
+if [[ -x .launchers/play-macos ]]; then
+ exec .launchers/play-macos "$@"
+fi
 if [[ ! -f dist/index.html ]]; then
  if [[ ! -d node_modules/vite ]]; then npm ci || exit 1; fi
  npm run build || exit 1

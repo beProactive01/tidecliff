@@ -27,6 +27,10 @@
 
 ## 本地试玩
 
+下载 [GitHub Release 试玩 ZIP](https://github.com/beProactive01/tidecliff/releases/latest)，解压后在 Windows 双击 `Play-Windows.cmd`，在 macOS 双击 `启动海岛上的日子.command`。启动器会打开默认浏览器。需要支持硬件加速 WebGPU 的浏览器。
+
+### 从源码启动
+
 需要 Node.js 22.12+（也支持 20.19.x）以及支持硬件加速 WebGPU 的浏览器，例如新版 Chrome 或 Edge。Windows 和 macOS 都可用以下命令启动本地开发服务。
 
 ```bash

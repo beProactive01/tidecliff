@@ -27,6 +27,10 @@ You wake on the south beach of First Isle with a washed-up letter. Signal a ferr
 
 ## Play locally
 
+Download the [playtest ZIP from GitHub Releases](https://github.com/beProactive01/tidecliff/releases/latest) and extract it. Double-click `Play-Windows.cmd` on Windows or `启动海岛上的日子.command` on macOS. The launcher opens your default browser. The game requires hardware-accelerated WebGPU.
+
+### Run from source
+
 Use Node.js 22.12+ (20.19.x also works) and a browser with hardware-accelerated WebGPU, such as a recent Chrome or Edge. These commands start the development server on Windows or macOS.
 
 ```bash
