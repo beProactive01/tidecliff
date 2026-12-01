@@ -1,5 +1,5 @@
-// Sample-based sound for the island: real field recordings only (public/audio, sources and licences in
-// public/audio/CREDITS.md). Nothing is synthesised. Files are fetched and decoded after the first user
+// Island soundscape: field recordings (public/audio, sources and licences in public/audio/CREDITS.md)
+// plus synthesized frog calls and dive bubbles. Recordings are fetched and decoded after the first user
 // gesture (resume()); boat, underwater, pier and night sounds load the first time they become audible.
 //
 // Surf is wave by wave, driven by the game's own shore waves (ShoreWaves): a CPU mirror of their phase
@@ -25,7 +25,7 @@
 //     footsteps → foot (dry, no reverb) → above
 //     birds, gulls, terns, whale blow / splashes → per event HRTF panner → above
 //   whale song → HRTF panner (at the whale) → song LP + gain (open underwater) ─────┤
-//   underwater bed + strokes → under (× underwater) ──────────────────────┤
+//   underwater bed + strokes + bubbles → under (× underwater) ─────────────┤
 //   submerge / emerge → near (unfiltered) ────────────────────────────────┤
 //   master (volume, mute) → safety limiter → destination ←────────────────┘
 //
@@ -312,6 +312,43 @@ export class SoundScape {
 	submerge() {
 
 		this._shot( 'submerge', 'trans', this.near, MIX.submerge, 0.95 + Math.random() * 0.1 );
+		// A bobbing swimmer can cross the surface on successive waves.
+		if ( this.enabled && this.ctx.currentTime >= ( this._nextDiveBubbles || 0 ) ) {
+
+			this._bubbles( 2, .014 );
+			this._nextDiveBubbles = this.ctx.currentTime + 3;
+
+		}
+
+	}
+
+	airRefill() {
+
+		if ( this.env.u > 0.5 ) this._bubbles( 4, .06 );
+
+	}
+
+	// Abyssal Garden's rising sine bubbles. Smaller bubbles ring higher for a shorter time.
+	_bubbles( count, level ) {
+
+		if ( ! this.enabled || this.muted || ! this.under ) return;
+		const c = this.ctx;
+		let at = c.currentTime + .035;
+		for ( let i = 0; i < count; i ++ ) {
+
+			const hz = 380 + Math.random() * 920, duration = .05 + 40 / hz;
+			const voice = c.createOscillator(), envelope = c.createGain();
+			voice.frequency.setValueAtTime( hz, at );
+			voice.frequency.exponentialRampToValueAtTime( hz * ( 1.4 + .8 * Math.random() ), at + duration );
+			envelope.gain.setValueAtTime( 0, at );
+			envelope.gain.linearRampToValueAtTime( level * ( .6 + .4 * Math.random() ), at + .006 );
+			envelope.gain.setTargetAtTime( 0, at + .006, ( duration - .006 ) / 5 );
+			voice.connect( envelope ).connect( this.under );
+			voice.onended = () => { voice.disconnect(); envelope.disconnect(); };
+			voice.start( at ); voice.stop( at + duration + .02 );
+			at += .07 + Math.random() * .13;
+
+		}
 
 	}
 

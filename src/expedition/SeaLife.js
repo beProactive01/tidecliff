@@ -29,7 +29,13 @@ export class SeaLife {
    this.check=1.2;
    const total=Object.entries(s.bag).reduce((n,[k,q])=>n+q*(['cut_stone','bench_beam','workshop_iron'].includes(k)?1.6:.35),0);
    g.loadFactor=total>(s.bag.dive_bag?115:75)?.76:1;
-   for(const item of g.art.points)if(item.kind==='gather'&&s.cool[item.id]&&s.cool[item.id]<=s.clock&&Math.hypot(p.position.x-item.x,p.position.z-item.z)<20)s.cool[item.id]=s.clock+2;
+   for(const item of g.art.points){
+    if(item.kind!=='gather'||!s.cool[item.id])continue;
+    const remaining=s.cool[item.id]-s.clock;
+    // Hold fruit just before it ripens in view. Returning to a mature shrub leaves it ripe.
+    const hold=item.prop==='fruit'?remaining>0&&remaining<=2:remaining<=0;
+    if(hold&&Math.hypot(p.position.x-item.x,p.position.z-item.z)<20)s.cool[item.id]=s.clock+2;
+   }
   }
   if(['boat','deck'].includes(p.mode)){
    const rough=this.conditions.values.surf>.51;

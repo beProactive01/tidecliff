@@ -1,6 +1,6 @@
 """Import the existing authored assets and gameplay tables from the sibling source tree."""
 from pathlib import Path
-import re, json, struct, shutil, hashlib
+import re, json, struct, shutil, hashlib, subprocess, sys
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ROOT.parent / 'Tidecliff-Godot'
 DEST = ROOT / 'public/models/tidecliff'
@@ -17,8 +17,10 @@ for file,key in [('chapters','TEXT'),('signal_station','TEXT'),('finale','TEXT')
 data['notes']['captain']=re.search(r'const LOG_TEXT := "(.*?)"',(OLD/'game/story/people.gd').read_text()).group(1)
 (ROOT/'src/expedition/Catalog.js').write_text('export default '+json.dumps(data,ensure_ascii=False,indent=1)+';\n')
 DEST.mkdir(exist_ok=True)
-for name in ['palm_thatch_house','lagoon_outrigger','bulkhead_wheel','saltern_frame','rainmill','storehouse_bulkhead','fishing_pier']:
+for name in ['palm_thatch_house','bulkhead_wheel','saltern_frame','rainmill','storehouse_bulkhead','fishing_pier']:
     shutil.copy(OLD/f'assets/models/tidecliff/{name}.glb',DEST)
+subprocess.run([sys.executable, str(ROOT/'tools/props/finish-ferry.py'),
+                str(OLD/'assets/models/tidecliff/lagoon_outrigger.glb'), str(DEST/'lagoon_outrigger.glb')], check=True)
 for name in ['mountain-hare','pig','campfire-ring','camping-tent','shipwreck-bow','watchtower-scrap','cold-war-bunker-corridor-straight','cold-war-bunker-control-room','cold-war-bunker-corridor-corner','cold-war-bunker-t-junction','treasure-chest','flat-bottom-boat']:
     shutil.copy(OLD/f'assets/models/tevy/{name}.glb',DEST)
 for name in ['reef-fish','brain-coral','staghorn-coral']:
@@ -48,7 +50,6 @@ j+=b' '*((-len(j))%4)
 records=json.loads((OLD/'docs/LAGOON_SCAN_SOURCES.json').read_text())
 (DEST/'SOURCES.json').write_text(json.dumps({'forest_assets':previous.get('forest_assets',{}),'rock':records['boulder_01'],'hut':['https://polyhaven.com/a/reed_roof_04','https://polyhaven.com/a/bamboo_wall_02'],'files':{f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted([*DEST.glob('*.glb'), *DEST.glob('boar-coat.webp')])}},indent=2))
 
-import subprocess
 subprocess.run(['node',str(ROOT/'tools/unpack-model-textures.cjs')],check=True)
 
 subprocess.run(['python3', str(ROOT / 'tools/pack-landscape.py')], check=True)

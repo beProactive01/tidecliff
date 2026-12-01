@@ -45,7 +45,7 @@ export const aData = 'v.aData';
 export const SURFACE = {
 	rock: 0, star: 1, brain: 2, brainWide: 3, porites: 4, acropora: 5, finger: 6, fire: 7, plate: 8, pillar: 9,
 	gorgonian: 10, sponge: 11, urchin: 12, anemone: 13, rubble: 14, grass: 15, fan: 16, plume: 17,
-	lettuce: 18, algae: 19, sargassum: 20, mantle: 21, scroll: 22,
+	lettuce: 18, algae: 19, sargassum: 20, mantle: 21, scroll: 22, kelp: 23, bedding: 24, ribCoral: 25, ribFan: 26,
 };
 
 const SWELL = new Vector2( WORLD.swellDir.x, WORLD.swellDir.y ).normalize();
@@ -209,9 +209,18 @@ ${ fade ? `	let e = ${ P }FadeEntry( kind, v.instance );
 		let ph = frame.time * 1.7 + seed * 40.0 + v.aData.w * 12.0;
 		let phPrev = ph - frame.dt * 1.7;
 		let bend = flex * t * t * grow;
-		let dNow = ( sNow + vec2f( sin( ph ), cos( ph * 0.77 ) ) * 0.06 ) * bend;
+		var dNow = ( sNow + vec2f( sin( ph ), cos( ph * 0.77 ) ) * 0.06 ) * bend;
+		var dPrev = ( sPrev + vec2f( sin( phPrev ), cos( phPrev * 0.77 ) ) * 0.06 ) * bend;
+		if ( r2.w == ${ f( SURFACE.kelp ) } ) {
+			// Slower traveling wave along the lamina, anchored at its join with the stipe.
+			let vLeaf = v.aData.w;
+			let axis = rotateQ( q, vec3f( .8, 0., .6 ) ).xz;
+			let wave = vLeaf * 5.0 + seed * 30.0 + h * .25 + frame.time * 1.1;
+			let amp = vLeaf * vLeaf * .09 * r0.w * grow;
+			dNow += axis * ( sin( wave ) * amp );
+			dPrev += axis * ( sin( wave - frame.dt * 1.1 ) * amp );
+		}
 		let now = vec3f( dNow.x, - dot( dNow, dNow ) / ( max( h, 0.1 ) * 2.0 ), dNow.y );
-		let dPrev = ( sPrev + vec2f( sin( phPrev ), cos( phPrev * 0.77 ) ) * 0.06 ) * bend;
 		let before = vec3f( dPrev.x, - dot( dPrev, dPrev ) / ( max( h, 0.1 ) * 2.0 ), dPrev.y );
 		world += now;
 		prev = world - now + before;
@@ -288,8 +297,33 @@ const HARD_SURFACE = /* wgsl */`
 	// turf-covered dead base where a colony meets the seabed
 	let turf = mix( ${ srgb( 0x5e5234 ) }, ${ srgb( 0x725c46 ) }, smoothstep( -0.3, 0.4, n2 ) );
 	let up = sat( in.N.y );
+	let reefColony = stype == ${ f( S.ribCoral ) } || stype == ${ f( S.ribFan ) };
 
-	if ( stype == ${ f( S.rock ) } ) {
+	if ( stype == ${ f( S.bedding ) } ) {
+
+		// Lithified reef terraces. Mineral beds are broad and slanted, with
+		// a thin calcium vein on fractured faces and sediment on sunlit shelves.
+		let instanceScale = in.vs.vReefInfo.z;
+		let dip = L.y - .15 * L.x + .073 * L.z;
+		let bed = 7.0 * dip / max(.9,instanceScale) + .31 * A.y + .12 * B.y;
+		let face = 1.0 - smoothstep( .56, .88, up );
+		let bedding = fract( bed );
+		let visibleBed = reefFade( .08 * in.vs.vReefInfo.z, px );
+		let seam = (1.0 - smoothstep( .055, .16, min(bedding,1.0-bedding) )) * face * visibleBed;
+		let broadShade = reefVol( P * .072 + .52 );
+		let micro = reefVol( P * 4.6 + 1.31 ) * reefFade(.027,px);
+		let bleach = smoothstep( -.38, .34, broadShade.x * .6 + A.x * .46 + B.y * .29 );
+		let grain = 1.0 + micro.x * .14 + B.z * .13;
+		let powder = smoothstep( .08, .4, A.z + .45 * B.x ) * smoothstep( .76, .96, up );
+		let encrustation = smoothstep( .16, .36, A.w + .54 * B.z ) * smoothstep( -.2, .26, B.y ) * (.55 + .45 * up);
+		let baseRock = mix( c1 * .80, mix(c1 * 1.37, ${ srgb( 0xb0a48f ) }, .48), bleach );
+		albedo = mix( baseRock, ${ srgb( 0xc3bba7 ) }, powder * .52 ) * (1.0 - seam * .22) * grain;
+		albedo = mix( albedo, c2 * ( .82 + n2 * .2 ), encrustation * .78 );
+		height = .014 * A.y + .006 * B.x + .0024 * micro.y - .007 * seam;
+		occl *= 1.0 - seam * .24;
+		rough = mix( .91, .71, encrustation * .35 + powder * .48 );
+
+	} else if ( stype == ${ f( S.rock ) } ) {
 
 		// dead coral framework: algal turf with a sediment veneer on the tops, crustose coralline
 		// algae (pink / lavender) spreading over sides and edges, small encrusting colonies and
@@ -382,6 +416,22 @@ const HARD_SURFACE = /* wgsl */`
 		albedo = tone * ( 0.74 + pit * 0.22 + knob * 0.28 );
 		height = pit * 0.0008 + knob * 0.006 + n2 * 0.008 + B.z * 0.004;
 		rough = 0.75;
+
+	} else if ( reefColony ) {
+
+		// Preserve pale branch tips at swim distance. Polyps and finer grain
+		// contribute relief only when the camera resolves them.
+		let fan = stype == ${ f( S.ribFan ) };
+		let polyp = reefPolyps(P, .007) * reefFade(.007,px);
+		let cover = reefVol(P * 3.8 + .8).x * reefFade(.031,px);
+		let tips = smoothstep(.32,1.0,t+.24*n1) * smoothstep(.52,.94,ao);
+		let growth = smoothstep(.1,.8,t+.16*n2);
+		let flesh = mix(c1 * .54, c1 * (1.02+.26*n2), growth);
+		albedo = mix(flesh, c2 * (1.02 + .14 * n1), tips * .72) * (1.0 + .12*cover+.20*polyp);
+		height = .0018*polyp + .004*cover;
+		thin = select(.31,.51,fan) * growth;
+		rough = select(.67,.78,fan);
+		spec = .32;
 
 	} else if ( stype == ${ f( S.acropora ) } ) {
 
@@ -508,6 +558,17 @@ const HARD_SURFACE = /* wgsl */`
 		albedo = mix( base, c2, lime + tuft * 0.2 ) * mix( 0.85, 1.05, rnd );
 		rough = 0.85;
 
+	} else if ( stype == ${ f( S.kelp ) } ) {
+
+		let blade = part < 1.5;
+		let midrib = ( 1.0 - smoothstep( .035, .16, abs( part ) ) ) * reefFade( .026, px );
+		let striae = cos( part * 30.0 + sin( rnd * 7.0 ) ) * .055 * reefFade( .019, px );
+		let lamina = mix( base, c2, .10 + .21 * rnd + .32 * midrib ) * ( .90 + striae + .09 * n1 );
+		albedo = select( mix( base * .65, c2, .20 ), lamina, blade );
+		rough = .49;
+		spec = .43;
+		thin = select( .0, .41, blade );
+
 	} else if ( stype == ${ f( S.sargassum ) } ) {
 
 		// Sargassum: olive-golden fronds, darker wiry axes, amber gas bladders
@@ -530,13 +591,27 @@ const HARD_SURFACE = /* wgsl */`
 
 	// the attached base of colonies is dead, turf-covered skeleton, with a paler growing
 	// margin of living tissue just above it
-	let colonyK = select( 0.0, 1.0, stype > 0.5 && stype < 9.5 );
+	let colonyK = select( 0.0, 1.0, (stype > 0.5 && stype < 9.5) || reefColony );
 	let edge = t + n2 * 0.03;
 	let deadBase = ( 1.0 - smoothstep( 0.0, 0.06, edge ) ) * colonyK;
 	let margin = smoothstep( 0.04, 0.07, edge ) * ( 1.0 - smoothstep( 0.07, 0.12, edge ) ) * colonyK;
 	albedo = mix( albedo, turf, deadBase * 0.9 ) * ( 1.0 + margin * 0.25 );
 	// crevices also receive less direct light
 	s.albedo = albedo * mix( 0.6, 1.0, occl );
+	// A small diffuse return from the pale channel on the rock-facing side.
+	let day = smoothstep(-.03,.50,frame.sunDir.y);
+	let wallFill = 1.0 - smoothstep(.3,.94,up);
+	if (reefColony || stype == ${ f( S.bedding ) }) {
+		s.envIntensity *= 1.0 + day * wallFill * select(.29,.53,reefColony);
+	}
+	// Living pigments fluoresce under blue daylight. The return is weak at
+	// depth and still loses colour along the underwater camera ray.
+	if ( fract( in.vs.vReefInfo.y ) > .1 ) {
+		let depth = max( 0.0, frame.seaLevel - in.P.y );
+		let excitation = day * ( 1.0 - smoothstep( .05, .55, frame.night ) ) * exp( -.055 * depth );
+		let tissue = smoothstep( .06, .46, t ) * mix( .55, 1.0, occl );
+		s.emissive = mix( c1, albedo, .31 ) * vec3f( .71, .21, .29 ) * ( excitation * tissue );
+	}
 	s.normal = bumpNormal( in.P, in.N, height );
 	s.roughness = rough;
 	s.ao = occl;

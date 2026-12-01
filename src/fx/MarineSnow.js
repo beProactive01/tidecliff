@@ -8,8 +8,7 @@ import { LAYERS } from '../core/SceneRenderer.js';
 // and forth with the orbital motion of the passing swell (longest FFT cascades, decaying with
 // depth). Only drawn while the view can be under water, and only below the surface (when the
 // waterline crosses the lens, none float in the air half). The specks are tiny depth-writing discs
-// in the opaque pass, so the underwater fog treats each one at its own distance (TAA smooths the
-// edges).
+// in the opaque pass, so the underwater fog treats each one at its own distance.
 //
 // Consumes: fft.module (oceanDisplacement: texture_2d_array, cascade sizes ocean.sizes[ c ].x),
 // query.module (waterQueryHeightAtXZ( xz ) -> f32, optional), and the diver's torch of LocalLights
@@ -75,6 +74,7 @@ fn snowSpotProfile( cd: f32, cosInner: f32, cosOuter: f32 ) -> f32 {
 				box: [ 'f32', box ],
 			},
 			varyings: { vFade: 'f32', vDepth: 'f32', vTorch: 'vec3f' },
+			output: 'r.velocity.z = 2.0;', // TAA history must not retain a moving speck after it leaves.
 			vertex: /* wgsl */`
 	let id = f32( v.instance );
 	let h = snowHash3( id * 0.7131 );

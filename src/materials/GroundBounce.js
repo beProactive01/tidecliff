@@ -17,10 +17,11 @@ import { SceneLighting } from './SceneLighting.js';
 // environment map's own ground (the atmosphere's dark planet surface) already gives, then blurred
 // (binomial 5x5, ~4 m). Alpha: height of the bouncing surface (ground or sea level).
 //
-// Shading: irradiance = sun colour x cloud shadow x map(xz) x lower-hemisphere view factor of the
+// Shading: irradiance = sun colour x cloud shadow x light reflected by the ground facing the normal x lower-hemisphere view factor of the
 // normal ((1 - N.y) / 2) x fade with height above the bouncing surface, added to the indirect
 // diffuse light (so the diffuse albedo, the material AO and the underwater tint all apply). One
-// bilinear lookup via texel loads (no sampler) and only for normals that face down or sideways.
+// bilinear lookup via texel loads, with each source height checked before interpolation so a
+// sunlit terrace above the receiver cannot fill the shadow below it.
 //
 // Installed as the `bounce` lighting hook (fn hookBounce( P, N ) -> vec3f, irradiance / PI). Skipped for
 // IS_WATER materials and materials with the define NO_GROUND_BOUNCE (the former
@@ -157,6 +158,14 @@ ${ taps }	textureStore( gbMapOut, vec2u( gid.xy ), sum );
 		uniformName: 'groundBounceParams',
 		bindings: { groundBounceMap: { texture: map, sampleType: 'unfilterable-float' } },
 		code: /* wgsl */`
+#if !IS_WATER && !NO_GROUND_BOUNCE
+fn visibleGroundBounce( source: vec4f, receiverY: f32 ) -> vec3f {
+	let above = receiverY - source.w;
+	let fade = smoothstep( -0.3, 0.3, above ) * mix( 1.0, 0.4, smoothstep( 4.0, 30.0, above ) );
+	return source.xyz * fade;
+}
+#endif
+
 fn hookBounce( P: vec3f, Nw: vec3f ) -> vec3f {
 #if IS_WATER || NO_GROUND_BOUNCE
 	return vec3f( 0.0 );
@@ -165,23 +174,24 @@ fn hookBounce( P: vec3f, Nw: vec3f ) -> vec3f {
 	var E = vec3f( 0.0 );
 	if ( view > 0.03 && P.y > frame.seaLevel - 0.3 && groundBounceParams.strength > 0.0 && groundBounceParams.ready > 0.0 ) {
 
-		let st = clamp( terrainUvOf( P.xz ) * ${ N }.0 - 0.5, vec2f( 0.0 ), vec2f( ${ N }.0 - 1.001 ) );
+		// A vertical face sees the ground in front of it. Underfaces keep the
+		// footprint beneath them, as on the undersides of leaves and eaves.
+		let footprint = P.xz + Nw.xz * ( terrainParams.size / ${ N }.0 * 0.85 );
+		let st = clamp( terrainUvOf( footprint ) * ${ N }.0 - 0.5, vec2f( 0.0 ), vec2f( ${ N }.0 - 1.001 ) );
 		let i = vec2i( floor( st ) );
 		let t = fract( st );
 		let s = mix(
-			mix( textureLoad( groundBounceMap, i, 0 ), textureLoad( groundBounceMap, i + vec2i( 1, 0 ), 0 ), t.x ),
-			mix( textureLoad( groundBounceMap, i + vec2i( 0, 1 ), 0 ), textureLoad( groundBounceMap, i + vec2i( 1, 1 ), 0 ), t.x ),
+			mix( visibleGroundBounce( textureLoad( groundBounceMap, i, 0 ), P.y ),
+			     visibleGroundBounce( textureLoad( groundBounceMap, i + vec2i( 1, 0 ), 0 ), P.y ), t.x ),
+			mix( visibleGroundBounce( textureLoad( groundBounceMap, i + vec2i( 0, 1 ), 0 ), P.y ),
+			     visibleGroundBounce( textureLoad( groundBounceMap, i + vec2i( 1, 1 ), 0 ), P.y ), t.x ),
 			t.y
 		);
-		let above = P.y - s.w;
-		// nothing from a surface above the receiver (under water: the sea surface is above), a
-		// little less high up where more of the view is taken by other objects
-		let fade = smoothstep( -0.3, 0.3, above ) * mix( 0.4, 1.0, smoothstep( 30.0, 4.0, above ) );
 		${ cloudCode }
 		// a face turned away from a low sun looks at the ground its object shades (a long shadow)
 		let Lh = frame.sunDir.xz / max( length( frame.sunDir.xz ), 1e-3 );
 		let selfShade = 1.0 - sat( -dot( Nw.xz, Lh ) ) * sat( 1.0 - frame.sunDir.y ) * 0.6;
-		E = s.xyz * frame.sunColor * cloud * ( view * fade * selfShade * groundBounceParams.strength * ${ SURROUND } );
+		E = s * frame.sunColor * cloud * ( view * selfShade * groundBounceParams.strength * ${ SURROUND } );
 
 	}
 	// the lighting adds hookBounce * diffuse colour: irradiance / PI (three: E * diffuse / PI)

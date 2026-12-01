@@ -1,5 +1,5 @@
 import {islands} from './Archipelago.js';
-import {names,format} from './Voyage.js';
+import {names,format,supplyGift} from './Voyage.js';
 import {itemImage} from './Pack.js';
 import {reefCorrection} from './Pilotage.js';
 
@@ -32,6 +32,7 @@ function placeLabel(x,y,w,h,W,H,occupied){
 
 export function openChart(book){
  const game=book.game,{state:s,app,resourceSites,art}=game,player=app.player.position;
+ const lookup=book.recipeMap;book.recipeMap=null;
  const nav=game.navigation;
  const draft=!!s.chartDraft&&s.target?.id==='reef_survey',corrected=s.has('reef_survey');
  const lesson=game.opening;
@@ -58,10 +59,11 @@ export function openChart(book){
  }
  const brief=document.createElement('p');
  brief.className='tc-chart-brief';
- brief.textContent=draft?'南礁｜旧图虚线压过实测浅礁。确认改标后，海图会保留外侧深水线。':
+ brief.textContent=lookup?'寻找'+names[lookup.item]+' · '+lookup.site.name:draft?'南礁｜旧图虚线压过实测浅礁。确认改标后，海图会保留外侧深水线。':
   nav?'白墙港 → 盐叶岛｜下一站 '+nav.next.name:
   goal?'当前目标 · '+goal.name:corrected?'南礁浅礁已更正 · 蓝绿线为深水航路':'';
  if(brief.textContent)bar.append(brief);
+ if(lookup)tools.append(book.btn('返回材料',()=>book.shortage(lookup.tab,lookup.plan)));
  if(draft){
   const apply=book.btn('将旧航道改标为浅礁',()=>game.correctChart());apply.dataset.chartCorrection='confirm';tools.append(apply);
  }else if(corrected)tools.append(book.btn('查看南礁更正',()=>{framePoints([...reefCorrection.old,...reefCorrection.safe]);draw();}));
@@ -71,7 +73,9 @@ export function openChart(book){
  const minus=book.btn('−',()=>changeZoom(1/1.6)),plus=book.btn('＋',()=>changeZoom(1.6));
  minus.setAttribute('aria-label','缩小');plus.setAttribute('aria-label','放大');
  tools.append(minus,plus,book.btn('我的位置',()=>{book.mapX=null;book.mapZ=null;book.resourceId=null;book.zoom=5;draw();}));
- if(draft)framePoints([...reefCorrection.old,...reefCorrection.safe]);
+ if(lookup){
+  framePoints([player,lookup.site]);book.zoom=Math.min(5,book.zoom);book.resourceId=lookup.site.id;
+ }else if(draft)framePoints([...reefCorrection.old,...reefCorrection.safe]);
  else if(nav&&book.mapX==null)framePoints([...nav.stops,player]);
  function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
  function draw(){
@@ -109,6 +113,10 @@ export function openChart(book){
   ctx.font='16px sans-serif';ctx.fillStyle='#f8eed4';
   for(const a of [{x:54,z:-74,name:'白墙港'},...islands])if(s.seen[Math.floor(a.x/20)+','+Math.floor(a.z/20)])ctx.fillText(a.name,sx(a.x)+6,sy(a.z)-6);
   for(const [mx,mz] of s.marks||[])if(s.seen[Math.floor(mx/20)+','+Math.floor(mz/20)])ctx.fillText("⚑",sx(mx),sy(mz));
+  // Rumours: a hidden landmark shows as a "?" once the site that spreads its rumour is done.
+  ctx.font='bold 18px sans-serif';ctx.fillStyle='#f3e2a8';
+  for(const p of art.points)if(p.hidden&&p.rumorOf&&s.has(p.rumorOf)&&!s.has(p.id))ctx.fillText('?',sx(p.x)-5,sy(p.z)+6);
+  ctx.font='16px sans-serif';
   for(const p of sites){
    if(!s.seen[Math.floor(p.x/20)+','+Math.floor(p.z/20)])continue;
    ctx.fillStyle=s.has(p.id)?'#c0ddae':'#f2d289';
@@ -129,6 +137,11 @@ export function openChart(book){
     ctx.strokeStyle='#14272d';ctx.lineWidth=4;ctx.strokeText(label,tx,ty);ctx.fillText(label,tx,ty);
    }
   }
+  for(const garden of app.reef.coralGardens||[]){
+   if(!s.explored(garden.x,garden.z))continue;
+   marker(garden,garden.canyon?'#e99dd2':'#bd95c7',zoom>1.35?garden.name:'');
+  }
+
   if(plottedCourse){
    course(reefCorrection.old,'#f0a078',[5,5]);
    if(corrected)course(reefCorrection.safe,'#a6e4d4');
@@ -142,7 +155,7 @@ export function openChart(book){
   for(const p of found){
    const x=sx(p.x),y=sy(p.z);
    if(x<0||x>W||y<0||y>H)continue;
-   const group=zoom<1.6&&groups.find(g=>Math.hypot(g.x-x,g.y-y)<32);
+   const group=zoom<1.6&&p.id!==book.resourceId&&groups.find(g=>g.sites[0].id!==book.resourceId&&Math.hypot(g.x-x,g.y-y)<32);
    if(group){group.sites.push(p);continue;}
    groups.push({x,y,sites:[p]});
   }
@@ -170,7 +183,8 @@ export function openChart(book){
      layer.querySelector('[data-resource="'+p.id+'"]')?.focus({preventScroll:true});
     });
     button.dataset.resource=p.id;button.className='tc-chart-pin';
-    button.setAttribute('aria-expanded',String(active));button.setAttribute('aria-label',cluster?label+'等，放大查看 '+groupSites.length+' 个采集点':p.name+'，'+format(p.gift));
+    const gift=supplyGift(p,!s.found?.[p.id]);
+    button.setAttribute('aria-expanded',String(active));button.setAttribute('aria-label',cluster?label+'等，放大查看 '+groupSites.length+' 个采集点':p.name+'，'+format(gift));
     button.classList.toggle('tc-chart-spent',groupSites.every(v=>(s.cool[v.id]||0)>s.clock||s.harvest?.[v.id]?.spent));
     const row=document.createElement('span');row.className='tc-chart-label';
     const text=document.createElement('strong');text.textContent=label;row.append(itemImage(key),text);
@@ -179,7 +193,7 @@ export function openChart(book){
     if(active){
      const detail=document.createElement('span');detail.className='tc-chart-detail';
      const site=document.createElement('b');site.textContent=p.name;
-     const drops=document.createElement('span');drops.textContent=format(p.gift);
+     const drops=document.createElement('span');drops.textContent='基础收获 · '+format(gift);
      const status=document.createElement('small');status.textContent=[Math.round(Math.hypot(p.x-player.x,p.z-player.z))+' 米',s.resourceStatus(p)].filter(Boolean).join(' · ');
      detail.append(site,drops,status);button.append(detail);
     }

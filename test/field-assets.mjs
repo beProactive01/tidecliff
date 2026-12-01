@@ -11,7 +11,7 @@ for(const f of (await readdir(root)).filter(f=>f.endsWith('.glb'))){
  const m=parseGLB(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength));assert(m.roots.length);for(const im of m.images)assert(['image/png','image/jpeg','image/webp'].includes(im.mimeType),f);
  for(const group of m.meshes)for(const p of group){assert.equal(p.mode,4,f);assert(p.attributes.NORMAL&&p.attributes.POSITION,f);}
 }
-assert.equal(fieldList.length,82);assert.equal(new Set(fieldList.map(s=>s[1])).size,82);
+assert.equal(fieldList.length,83);assert.equal(new Set(fieldList.map(s=>s[1])).size,83);
 for(const v of vaults)assert(v.cells.length>=6&&v.cells.some(c=>c.open.length>2));
 console.log('World meshes, texture formats, asset hashes, field roster and underground floor plans passed.');
 
@@ -52,6 +52,37 @@ for(const [name,build] of Object.entries(forms)){
  }
 }
 
+// Sample the same plant at every distance. Separate stipe and blade vertices
+// keep the holdfast still, while the crown and blade tips survive simplification.
+// The upstream models feed two batch layouts. Every LOD needs finite positions
+// and matching four-channel material / animation data.
+const {gardenGeometry}=await import('../src/world/reef/AbyssalLife.js');
+for(const kind of ['fish','manta','branch','fan','barrel','vase','bowl','tubes','ribbon','carpet','frond']){
+ for(let level=0;level<(kind==='manta'?4:3);level++){
+  const mesh=gardenGeometry(kind,level,7),{position,normal,aData}=mesh.attributes;
+  assert(position.count>0 && position.count===normal.count && position.count===aData.count,kind);
+  assert.equal(aData.itemSize,4);
+  for(const attr of [position,normal,aData])assert(attr.array.every(Number.isFinite),kind);
+  assert(mesh.index.array.every(i=>i<position.count),kind);
+  if(kind==='manta')assert(aData.array.some((v,i)=>i%4===2&&v>.9),'manta wing weights');
+ }
+}
+const {createKelpColumn}=await import('../src/world/reef/ReefGeometry.js');
+for(const seed of [19,36]){
+ let triangles=Infinity, crown;
+ for(let lod=0;lod<3;lod++){
+  const g=createKelpColumn(mulberry32(seed),lod),{position,normal,aData}=g.attributes;
+  assert(g.index.count/3<triangles);triangles=g.index.count/3;
+  assert(g.index.array.every(i=>i<position.count));
+  assert(position.array.every(Number.isFinite)&&normal.array.every(Number.isFinite));
+  const data=aData.array;
+  assert(data.some((v,i)=>i%4===2&&v===2&&data[i+1]===0));
+  assert(data.some((v,i)=>i%4===2&&v===0&&data[i+1]===1));
+  crown??=g.boundingBox.max.y;
+  assert(Math.abs(crown-g.boundingBox.max.y)<.08);
+ }
+}
+
 const {forestAnimal}=await import('../src/expedition/ForestAnimals.js');
 const {forestInsect}=await import('../src/expedition/ForestInsects.js');
 for(const id of [36,37,39,41,42,47,48,49,50,51,52]){
@@ -84,3 +115,63 @@ for(const [build,ids] of [[floweringPlant,[67,68,69,70,72,73,74]],[openWaterAnim
 }
 const coat=await readFile(new URL('boar-coat.webp',root));assert.equal(coat.toString('ascii',8,12),'WEBP');
 assert.equal(createHash('sha256').update(coat).digest('hex'),sources.files['boar-coat.webp']);
+
+// Gathering sites share geometry. Thin shells must meet a sloping beach without tipping
+// stems sideways; the build preview and placed sleeping mat must use the same footprint.
+{
+ const {Scenery}=await import('../src/expedition/Scenery.js');
+ const {seatShoreFind}=await import('../src/expedition/ShoreFinds.js');
+ const {Scene,Vector3}=await import('../src/engine/index.js');
+ const {LAYER}=await import('../src/game/StallKit.js');
+ const art=new Scenery({scene:new Scene()});art.kit={material:{}};
+ const slope={normalAt:(x,z,out)=>out.set(-.45,1,.3).normalize()};
+ for(const prop of ['drift','shells','gravel','reeds','fruit']){
+  const geo=art.prop('gather',prop),{position,normal,aLayer}=geo.attributes;
+  assert.equal(art.prop('gather',prop),geo);
+  assert(geo.index.count>0&&geo.index.count<18000,prop);
+  assert(position.array.every(Number.isFinite)&&normal.array.every(Number.isFinite),prop);
+  for(let i=0;i<normal.count;i++)assert(Math.abs(Math.hypot(normal.getX(i),normal.getY(i),normal.getZ(i))-1)<1e-4,prop);
+  assert.equal(geo.groups.length,0);assert(geo.index.array.every(i=>i<position.count));
+  assert(aLayer.array.includes(prop==='drift'?LAYER.DRIFTWOOD:prop==='gravel'?LAYER.FLINT:LAYER.PLAIN));
+  const mesh=art.mesh(geo,10,5,20);seatShoreFind(mesh,prop,slope);mesh.updateMatrixWorld();
+  const foot=new Vector3(.4,0,-.3).applyMatrix4(mesh.matrixWorld),tip=new Vector3(.4,1,-.3).applyMatrix4(mesh.matrixWorld);
+  assert(Math.abs(foot.y-(5+.45*.4+.3*.3))<1e-6);assert.deepEqual(tip.sub(foot).toArray(),[0,1,0]);
+ }
+ const {Voyage}=await import('../src/expedition/Voyage.js'),{resources}=await import('../src/expedition/Route.js');
+ const ripe=art.prop('gather','fruit'),berries=resources.find(p=>p.id==='first-berries');
+ const shrub={...berries,mesh:art.mesh(ripe,berries.x,0,berries.z)};
+ const second={id:'other',mesh:art.mesh(ripe,0,0,0)};art.fruitSites.push(shrub,second);
+ const state=new Voyage();state.gather(shrub);art.updateFruit(state);
+ const picked=shrub.mesh.geometry;
+ assert.notEqual(picked,ripe);assert.equal(second.mesh.geometry,ripe);
+ const shrubParts=g=>{
+  const {position,aUV2}=g.attributes,stemsAndLeaves=[];let berryVertices=0;
+  for(let i=0;i<position.count;i++){
+   if(Math.abs(aUV2.getX(i)-.37)<1e-5)berryVertices++;
+   else stemsAndLeaves.push(position.getX(i),position.getY(i),position.getZ(i));
+  }
+  return {stemsAndLeaves,berryVertices};
+ };
+ const full=shrubParts(ripe),bare=shrubParts(picked);
+ assert.deepEqual(full.stemsAndLeaves,bare.stemsAndLeaves);
+ assert(bare.berryVertices>0);assert.equal(bare.berryVertices*14,full.berryVertices);
+ const loaded=new Voyage({clock:state.clock,cool:{...state.cool}});
+ const fresh={...berries,mesh:art.mesh(ripe,berries.x,0,berries.z)};
+ art.fruitSites=[fresh];art.updateFruit(loaded);assert.equal(fresh.mesh.geometry,picked);
+ const {SeaLife}=await import('../src/expedition/SeaLife.js');
+ const player={position:new Vector3(fresh.x,3,fresh.z),mode:'walk'};
+ const sea=new SeaLife({state:loaded,art:{points:[fresh]},app:{player}});
+ loaded.clock=loaded.cool[fresh.id]-1;sea.update(1.2);art.updateFruit(loaded);assert.equal(fresh.mesh.geometry,picked);
+ loaded.clock+=1.2;sea.update(1.2);art.updateFruit(loaded);assert.equal(fresh.mesh.geometry,picked);
+ player.position.x+=30;loaded.clock+=2.5;sea.update(1.2);art.updateFruit(loaded);assert.equal(fresh.mesh.geometry,ripe);
+ player.position.x=fresh.x;sea.update(1.2);art.updateFruit(loaded);assert.equal(fresh.mesh.geometry,ripe);
+ const b={id:'B01',uid:13,x:0,y:0,z:0,yaw:0};
+ const preview=art.build(b,true),built=art.build(b);
+ assert.equal(preview.children.length,1);assert.equal(built.children.length,1);
+ const a=preview.ownedGeometry,m=built.ownedGeometry;
+ assert.deepEqual(a.attributes.position.array,m.attributes.position.array);
+ assert(m.attributes.aLayer.array.includes(LAYER.RUSH_MAT)&&m.attributes.aLayer.array.includes(LAYER.ROPE));
+ const min=m.boundingBox.min,max=m.boundingBox.max;
+ assert(min.x>=-.5&&max.x<=.5&&min.z>=-1&&max.z<=1&&min.y>=0&&max.y<=.22);
+ assert(art.drawn.has(b.uid));art.demolish(b);assert(!art.drawn.has(b.uid));
+}

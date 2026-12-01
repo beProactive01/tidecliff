@@ -4,13 +4,13 @@
 
 你在初望屿的南滩醒来，身边只有一封搁浅的信。给渡船打出信号，在白墙港备齐工具，再沿海图驶向盐田、沉船和停转的灯塔。
 
-**《海岛上的日子》是一款第一人称浏览器海岛生存建造游戏，基于 Daniel Greenheck 的 [Tidewater](https://github.com/dgreenheck/tidewater) 二次开发。** 它沿用 Tidewater 的 WebGPU/WGSL 渲染和海洋模拟，加入了中文剧情、群岛地图、采集制作、营地建造和航海调查。游戏目前处于试玩阶段。
+**《海岛上的日子》是一款第一人称浏览器海岛生存建造游戏。** 在一座座岛上采集物资、搭建营地，驾驶小船找回失联的航线。游戏采用 WebGPU 渲染，目前开放试玩。
 
 ![《海岛上的日子》实机短片，依次展示海港、初望屿、浅礁与黄昏海岸](docs/media/tidecliff-gameplay.gif)
 
 ## 游戏内容
 
-- **航海与潜水**。驾驶小船穿过外礁，核对航标和水深，下潜探查沉船与珊瑚浅礁。
+- **航海与潜水**。驾驶小船穿过外礁，核对航标和水深。潜入初望屿的珊瑚岩谷，在外岛各不相同的断崖、砂洲和环礁里观察热带鱼群。
 - **采集与营地**。在林缘采木材和燧石，制作工具、修整船只、搭建营地，并为下一段航程准备水和食物。
 - **岛屿调查**。从初望屿前往白墙港、盐叶岛、南礁岛和其他外岛。追查断掉的航线，修复沿途的设备，完成自己的结局。
 - **会变化的海岸**。昼夜与潮汐随游玩推进，海雾、阵雨和暴雨会改变能见度和海况。
@@ -20,8 +20,8 @@
 | 白墙港长栈桥 | 初望屿南滩 |
 | --- | --- |
 | ![白墙港的长栈桥和远山](docs/media/whitewall-harbor.jpg) | ![初望屿南滩的木屋、礁石与林缘](docs/media/first-isle.jpg) |
-| **初望屿浅礁** | **黄昏海岸** |
-| ![阳光照过水面，落在浅礁上](docs/media/shallow-reef.jpg) | ![黄昏的海湾和林线](docs/media/dusk-coast.jpg) |
+| **初望屿珊瑚岩谷** | **黄昏海岸** |
+| ![初望屿珊瑚岩谷里的岩台、海扇和热带鱼群](docs/media/coral-canyon.jpg) | ![黄昏的海湾和林线](docs/media/dusk-coast.jpg) |
 | **南礁岛沉船** | **松脊岛吊桥** |
 | ![南礁岛近岸的沉船残骸](docs/media/south-reef-wreck.jpg) | ![松脊岛的林中吊桥](docs/media/pine-ridge-bridge.jpg) |
 
@@ -38,7 +38,7 @@ npm ci
 npm run dev -- --port 5193 --strictPort
 ```
 
-从浏览器打开 [127.0.0.1:5193](http://127.0.0.1:5193/)，选择「新手开局」或「剧情开局」。第一次进入会编译着色器。画质可在 **Esc → 设置** 调整。存档按浏览器和本地地址保存。
+打开本地地址后选择「新手开局」或「剧情开局」。第一次进入会编译着色器。在 **Esc → 设置 → 画质** 可以选「低配」「流畅」或「精细（屏幕原生）」。存档按浏览器和本地地址保存。[打开 127.0.0.1:5193](http://127.0.0.1:5193/)
 
 | 操作 | 键位 |
 | --- | --- |
@@ -51,6 +51,10 @@ npm run dev -- --port 5193 --strictPort
 
 更多操作请见[试玩说明](试玩说明.md)。运行 `npm run build` 可生成静态试玩文件。
 
-## 上游与许可
+## 参考与致谢
 
-本项目以 [Tidewater 源码快照](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef) 为基础，保留上游的 [MIT 许可和版权声明](LICENSE)。第三方模型、贴图、字体和录音保留各自许可。详见[素材署名](CREDITS.md)与[浏览器版模型来源清单](public/models/tidecliff/SOURCES.json)。
+- 海面模拟和 WebGPU 渲染。[Tidewater](https://github.com/dgreenheck/tidewater)
+- 水下光照、珊瑚和海底网格。[Abyssal Garden](https://github.com/Noniv/Abyssal-Garden)
+- 陆地场景的间接光与地面反射光。[Solstice](https://github.com/SamG-Coder/solstice)
+
+代码按 MIT 许可发布。第三方模型、贴图、字体和录音保留各自的版权声明与许可。[MIT 许可](LICENSE) · [完整署名](CREDITS.md) · [模型来源](public/models/tidecliff/SOURCES.json)

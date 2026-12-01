@@ -7,7 +7,7 @@ import { GPU } from '../gpu/GPU.js';
 // surface hook + lighting + outputs. See Material.js for the snippet contract.
 //
 // pass.kind:
-//   'main'  — scene color (rgba16float) + velocity (rgba16float, uv-space motion in xy) + water mask (rgba8)
+//   'main'  — scene color (rgba16float) + velocity (rgba16float, UV motion in xy, dithered-leaf flag in z) + water mask (rgba8)
 //   'depth' — depth only (shadow maps); fragment only when alpha matters
 //   'color' — a single color target (cube faces, hull mask, reflections)
 // pass.late: the water / transparent pass (velocity is blended premultiplied there)
@@ -316,7 +316,12 @@ struct FragOut {
 #endif
 	var s = surfaceOf( in );
 #if ALPHA_TEST
-	if ( s.alpha < mat.alphaTest ) { discard; }
+	var cutoff = mat.alphaTest;
+#if FOLIAGE_DITHER && PASS_MAIN
+	let halfWidth = min( min( cutoff, 1.0 - cutoff ), min( 0.20, 0.45 * fwidth( s.alpha ) ) );
+	cutoff = max( 1e-6, cutoff + foliageCoverageOffset( in.pixel, halfWidth ) );
+#endif
+	if ( s.alpha < cutoff ) { discard; }
 #endif
 	s.normal = normalize( s.normal );
 	s.clearcoatNormal = normalize( s.clearcoatNormal );

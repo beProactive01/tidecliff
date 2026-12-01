@@ -79,7 +79,7 @@ export class App {
 			timeOfDay: 10.35,
 			sunAzimuth: 0, // degrees: turns the sun's daily path about the vertical
 			timeSpeed: 1/60, // hours per real second
-			exposure: 0.55,
+			exposure: 0.45,
 			renderScale: 1, // internal resolution (the temporal upscaler reconstructs the output), Performance tab
 		};
 		this.qs = new URLSearchParams( location.search );
@@ -331,7 +331,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		await progress( 0.34, 'Preparing the shaders…' );
 		this.underwater = new Underwater( {
 			depthTexture: this.sceneRenderer.sceneRT.depthTexture, maskTexture: this.sceneRenderer.waterMaskTexture,
-			query: this.query, caustics: this.caustics, fft: this.fft,
+			query: this.query, caustics: this.caustics, fft: this.fft, clouds: this.clouds, csm: this.csm,
 		} );
 		// the camera's height above the water in the same frame (GPU query): decides the side the surface
 		// is seen from where the triangle facing can't be trusted
@@ -477,13 +477,13 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		const sunTrue = a.sunDir.value;
 		const sunUp = sunTrue.y > - 0.07; // same switch as updateSun()
 		const T = a.sunTransmittance;
-		const horizonFade = MathUtils.smoothstep( sunTrue.y, - 0.03, 0.02 );
+		const horizonFade = MathUtils.smoothstep( sunTrue.y, - 0.12, 0.08 ); // the key light lingers through civil twilight
 		let c;
 		if ( sunUp ) c = new Color( T[ 0 ], T[ 1 ], T[ 2 ] ).multiplyScalar( SUN_ILLUMINANCE * horizonFade );
 		else c = new Color( 0.6, 0.7, 1.0 ).multiplyScalar( 0.30 * G.night.value );
 		G.sunColor.value.copy( c );
 		const irr = a.skyIrradiance;
-		const nightAmb = 0.019 * G.night.value;
+		const nightAmb = 0.045 * G.night.value; // lifts moonlit foliage out of pure black; the auto exposure's night cap keeps the scene dark
 		G.skyIrradiance.value.setRGB( irr[ 0 ] + nightAmb * 0.6, irr[ 1 ] + nightAmb * 0.7, irr[ 2 ] + nightAmb );
 		G.horizonColor.value.setRGB( a.horizon[ 0 ], a.horizon[ 1 ], a.horizon[ 2 ] );
 
@@ -625,7 +625,11 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.updateFPS( dt );
 		G.dt.value = dt;
 		G.time.value += dt;
-		if ( s.timeSpeed !== 0 && this.expedition?.active && !this.expedition.book.tab ) s.timeOfDay = ( s.timeOfDay + dt * s.timeSpeed + 24 ) % 24;
+		if ( s.timeSpeed !== 0 && this.expedition?.active && !this.expedition.book.tab ) {
+			// linger at golden hour: with a 24-minute day the sun would cross the low band in half a minute
+			const linger = 0.35 + 0.65 * MathUtils.smoothstep( Math.abs( this.atmosphere.sunDir.value.y ), 0.10, 0.30 );
+			s.timeOfDay = ( s.timeOfDay + dt * s.timeSpeed * linger + 24 ) % 24;
+		}
 
 		// ---- player / boat (boat physics first so the cameras follow this frame's pose)
 		this.expedition?.before(dt);

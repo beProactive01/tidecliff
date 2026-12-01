@@ -393,3 +393,7 @@
 - [Cane Toad](https://sketchfab.com/3d-models/none-12fa30dcf033449e9ded127ab03903f6) by RISD Nature Lab, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Removed the exhibit base and optimized the scan for the forest floor.
 - [Scots pine](https://tevy.dev/models/scots-pine) by Tevy, [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/). Decoded geometry and textures for use as a pine-family canopy reference.
 - The Tidecliff boar adapts the [Tevy pig](https://tevy.dev/models/pig), CC0 1.0, with a locally painted 2048px coat, skin-weighted bristles and tusks.
+
+## 南岸摆渡船
+
+船体沿用项目原有的 `lagoon_outrigger.glb`。船漆底图由 OpenAI ImageGen 为本项目生成，原图位于 `tools/props/ferry-paint-source.jpg`（SHA-256 `40089774e3a67d320d6da5b072ab7e334abb1294c8ced36267b16836e17671d8`）。三色船漆、凹凸和粗糙度来自同一张底图。棚布、编绳护舷和 UV 由 `tools/props/finish-ferry.py` 生成。

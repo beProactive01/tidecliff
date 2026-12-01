@@ -1,13 +1,14 @@
+import {addShoreFind,seatShoreFind,addRushBed} from './ShoreFinds.js';
 import {hoofTrail} from './HoofTrail.js';
 import {detailLandscape} from './Landscape.js';
 import {makeCoastalWorks} from './CoastalWorks.js';
 import {dressWorksites,dressCaves} from './Worksites.js';
 import {addVaults} from './Vaults.js';
-import {Mesh,Group,Vector3,Color} from '../engine/index.js';
+import {Box3,Mesh,Group,Vector3,Color} from '../engine/index.js';
 import {KitBuilder,LAYER,Shapes,place,loadStallAssets} from '../game/StallKit.js';
 import {Vendor} from '../game/Vendor.js';
 import {model} from './Models.js';
-import {sites,resources} from './Route.js';
+import {sites,resources,firstPier} from './Route.js';
 import {islands,coast} from './Archipelago.js';
 import {pieces} from './Voyage.js';
 // Two walk-through openings on each system. The native ground runs through the interior.
@@ -18,14 +19,35 @@ export const caves=[
 ];
 export class Scenery{
  constructor(app){
-  this.app=app;this.actors=[];this.lamps=[];this.drawn=new Map();this.prefabs=new Map();this.stream=[];this.errors=[];this.detailed=[];
+  this.app=app;this.actors=[];this.lamps=[];this.fruitSites=[];this.drawn=new Map();this.prefabs=new Map();this.stream=[];this.errors=[];this.detailed=[];
+  this.rockBounds=new Map();
  }
  ground(x,z){return this.app.terrainData.heightAt(x,z);}
  box(x,y,z,w,h,d,yaw=0,walkable=false,solid=true){
   return this.app.colliders.addBox(new Vector3(x,y,z),new Vector3(w/2,h/2,d/2),yaw,{walkable,solid,tag:'expedition'});
  }
+ addRockCollider(id,model,x,y,z,yaw,scale){
+  let bounds=this.rockBounds.get(id);
+  if(!bounds){bounds=new Box3().setFromObject(model);this.rockBounds.set(id,bounds);}
+  if(bounds.isEmpty())return;
+  const [sx,sy,sz]=Array.isArray(scale)?scale:[scale,scale,scale];
+  const {min,max}=bounds,half=new Vector3((max.x-min.x)*sx*.5,(max.y-min.y)*sy*.5,(max.z-min.z)*sz*.5);
+  const lx=(min.x+max.x)*sx*.5,lz=(min.z+max.z)*sz*.5;
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  const wx=x+lx*c+lz*s,wz=z-lx*s+lz*c;
+  const bottom=y+min.y*sy;
+  // Broad lower body and a narrower, walkable shoulder fit the rounded shape.
+  // Insets keep the empty corners of the mesh bounds out of the collision.
+  for(const [footprint,top] of [[.76,.72],[.47,.90]]){
+   const h=half.y*top;
+   this.app.colliders.addBox(new Vector3(wx,bottom+h,wz),new Vector3(half.x*footprint,h,half.z*footprint),yaw,
+    {walkable:true,tag:id});
+  }
+ }
  async add(id,x,z,yaw=0,s=1,y=this.ground(x,z),parent=this.app.scene){
-  const obj=await model(id);obj.position.set(x,y,z);obj.rotation.y=yaw;
+  const obj=await model(id);
+  if(id==='boulder'&&parent===this.app.scene)this.addRockCollider(id,obj,x,y,z,yaw,s);
+  obj.position.set(x,y,z);obj.rotation.y=yaw;
   if(Array.isArray(s))obj.scale.set(...s);else obj.scale.setScalar(s);parent.add(obj);
   if(obj.updateDetail&&parent===this.app.scene){
    this.detailed.push(obj);const p=this.app.player.position;obj.updateDetail(Math.hypot(x-p.x,z-p.z));}
@@ -54,10 +76,7 @@ export class Scenery{
    if(prop==='lid')box(1.25,.13,1.25,0,.065,0,LAYER.TIN);
    if(prop==='ladder'){for(const i of [-.24,.24])box(.035,2.9,.04,i,1.45,0,LAYER.ROPE);for(let i=0;i<9;i++)box(.52,.055,.06,0,.24+i*.30,0,LAYER.DECK);}
   }else if(kind==='gather'){
-   if(prop==='drift'){for(let j=0;j<6;j++)K.geometry(Shapes.cylinder(.045+j*.008,.08,1.1+j*.20),place(j*.15-.4,.09+j*.012,Math.sin(j)*.35,j*.53,1.48),{layer:LAYER.DECK});}
-   else if(prop==='gravel'||prop==='shells'){for(let j=0;j<19;j++){const a=j*2.39,r=.18+.10*(j%7);K.box(.12+(j%3)*.05,.055+(prop==='gravel'?.09:0),.16,place(Math.cos(a)*r,.042,Math.sin(a)*r,a,.16),{layer:LAYER.PAINTED,color:prop==='gravel'?[.42,.41,.34]:[.91,.86,.71]});}}
-   else if(prop==='reeds'||prop==='fruit'){for(let j=0;j<26;j++){const a=j*2.40,x=.53*Math.sin(a),z=.45*Math.cos(a),h=.27+.1*(j%5);K.box(.028,h,.055,place(x,h*.44,z,a,.25,a*.1),{layer:LAYER.PAINTED,color:[.32,.47,.16]});if(prop==='fruit'&&j%3===0)K.geometry(Shapes.sphere(.043),place(x,h*.77,z),{layer:LAYER.PAINTED,color:[.59,.22,.12]});}}
-   else scanned(prop);
+   if(!addShoreFind(K,prop))scanned(prop);
   }
   else if(kind==='light'||kind==='vane'||kind==='staff'||kind==='relay'){
    box(.17,2.4,.16,0,1.2,0,LAYER.DECK);box(.29,.22,.28,0,.11,0);
@@ -68,13 +87,46 @@ export class Scenery{
   else if(kind==='water'){scanned('wooden_bucket_01');box(.18,1.1,.16,.5,.55,0);box(.65,.14,.14,.32,1.08,0,LAYER.TIN);}
   else if(kind==='locker'){scanned('wooden_crate_02');scanned('metal_toolbox',.16,.55,-.04,.7);}
   else if(kind==='camp'){scanned('wooden_lantern_01');scanned('wooden_bucket_01',.7,0,.1);}
+  else if(kind==='board'){box(.08,1.5,.08,-.4,.75,0);box(.08,1.5,.08,.4,.75,0);box(1.0,.62,.05,0,1.25,0,LAYER.PAINTED);box(.9,.05,.08,0,.95,0,LAYER.DECK);}
   else{scanned('wooden_crate_01');box(.38,.05,.28,0,.58,.05,LAYER.PAINTED);scanned('wooden_lantern_01',-.36,.54,0,.7);}
   const geometry=K.build();this.prefabs.set(key,geometry);return geometry;
  }
  mesh(geometry,x,y,z,yaw=0){const m=new Mesh(geometry,this.kit.material);m.position.set(x,y,z);m.rotation.y=yaw;m.castShadow=m.receiveShadow=true;this.app.scene.add(m);return m;}
+ // The arrival boat lies across the end of the pier. The ramp and lines use boat-local coordinates.
+ moorFirstFerry(){
+  const pier=firstPier,boatY=.23,boatZ=pier.z+pier.length/2+3.27;
+  this.asset('lagoon_outrigger',pier.x,boatZ,Math.PI/2,1,boatY);
+  const slot=this.ferrySlot=this.stream.at(-1);
+  slot.when=()=>false;
+  const inner=.44,outer=3.49,low=.55,high=pier.top-boatY+.045;
+  const span=outer-inner,rise=high-low,tilt=Math.atan2(rise,span);
+  const height=x=>low+(x-inner)*rise/span;
+  slot.load=async()=>{
+   const obj=await this.add(...slot.args),k=new KitBuilder(this.kit,17);
+   for(const z of [-.16,.16])k.box(Math.hypot(span,rise),.065,.31,place((inner+outer)/2,(high+low)/2,z,0,0,tilt),{layer:LAYER.DECK});
+   for(let x=inner+.2;x<outer;x+=.48)k.box(.055,.028,.61,place(x,height(x)+.045,0,0,0,tilt),{layer:LAYER.DECK});
+   for(const side of [-1,1]){
+    const line=[];
+    for(let i=0;i<=8;i++){
+     const t=i/8;
+     line.push(new Vector3(.70+2.83*t,.58+.55*t-.94*t*(1-t),side*(2.3-1.56*t)));
+    }
+    k.rope(line,.019,[.54,.44,.30]);
+    k.box(.11,.25,.11,place(3.53,1.13,side*.74),{layer:LAYER.DECK});
+   }
+   const rig=new Mesh(k.build(),this.kit.material);rig.castShadow=rig.receiveShadow=true;obj.add(rig);
+   obj.visible=slot.when();return obj;
+  };
+  this.ferryDeck=[this.box(pier.x,boatY+low-.075,boatZ,4.4,.12,1.18,0,false,false)];
+  // The collision grid supports horizontal treads. Fit four to the same inclined gangplank.
+  for(let i=0;i<4;i++){
+   const x=inner+(i+.5)*span/4;
+   this.ferryDeck.push(this.box(pier.x,boatY+height(x),boatZ-x,.64,.065,span/4+.01,0,false,false));
+  }
+ }
  async init(){
   this.kit=await loadStallAssets();addVaults(this);hoofTrail(this);
-  const occupied=new Set();this.points=[...sites,...resources].map(p=>({...p,y:this.ground(p.x,p.z)}));
+  const occupied=new Set();this.points=[...sites,...resources].map(p=>({...p,y:p.y??this.ground(p.x,p.z)}));
   this.asset('camping-tent',-69,492,1.0,1);
   this.asset('campfire-ring',-65,494,.8,1);
   for(const [x,z] of [[-34,505],[-48,500],[-81,487],[-92,480],[-112,498],[-126,501]])this.mesh(this.prop('headland','flag'),x,this.ground(x,z),z,.6+x*.04);
@@ -82,12 +134,16 @@ export class Scenery{
    p.vault=this.gates.some(g=>g.v.cells.some(c=>Math.abs(c.x-p.x)<2&&Math.abs(c.z-p.z)<2));
    const key=p.x+','+p.z;if(occupied.has(key))continue;occupied.add(key);
    if(p.id==='harbor')continue;
-   if(p.id==='ferry_return'){this.mesh(this.prop('staff'),p.x,p.y,p.z);continue;}
+   if(p.id==='ferry_return'||p.kind==='ferry'){this.mesh(this.prop('staff'),p.x,p.y,p.z);continue;}
    if(p.kind==='person'){
     const actor=new Vendor({name:p.name,position:new Vector3(p.x,p.y,p.z),character:{url:import.meta.env.BASE_URL+'models/characters/'+(p.id==='tang'?'marta':'joe')+'.glb',idle:'idle_neutral_01',talk:'gestic_talk_neutral_01',greet:'wave_01'}});
     this.app.scene.add(actor.group);this.actors.push(actor);continue;
    }
-   p.mesh=this.mesh(this.prop(p.kind,p.prop),p.x,p.y,p.z);
+   if(!['wreck','lookout','canoe'].includes(p.kind))p.mesh=this.mesh(this.prop(p.kind,p.prop),p.x,p.y,p.z);
+   if(p.kind==='gather'){
+    seatShoreFind(p.mesh,p.prop,this.app.terrainData);
+    if(p.prop==='fruit')this.fruitSites.push(p);
+   }
    if(p.kind==='light')this.lamps.push({id:p.id,source:this.app.localLights.add({position:new Vector3(p.x,p.y+2.65,p.z),color:new Color(1,.62,.21),range:22,intensity:0,kind:'beacon'})});
   }
   // The imported hut has an open veranda to the south and posts down to -1.5 m.
@@ -96,13 +152,15 @@ export class Scenery{
   // Heights and openings follow the planks, doorway and four treads in the hut mesh.
   const top=origin+.625;
   this.hutFloor=this.box(1,top-.06,516.315,4.36,.12,3.834,0,true,false);
+  // Three timber ends in the house GLB stand 25 mm proud of the planks.
+  this.hutFloor.postEnds=[-1.44,1.02,2.08].map(z=>({x:1,z:516+z,yaw:0}));
   this.hutWalls=[];
   for(const [dx,dz,w,d] of [[-2.06,-.22,.14,2.5],[2.06,-.22,.14,2.5],[0,-1.42,4.18,.14],[-1.32,.98,1.50,.12],[1.32,.98,1.50,.12]]){
    this.hutWalls.push(this.box(1+dx,top+.90,516+dz,w,1.8,d));
   }
   for(let i=0;i<4;i++)this.box(1,origin+.065+i*.143-.05,519.03-i*.27,1.52,.10,.28,0,true,false);
   for(const [x,z,s,yaw] of [[-5,524,1.45,.3],[6,525,1.3,2],[9,529,1.8,-.6],[-9,521,1.2,.7]]){
-   await this.add('boulder',x,z,yaw,s);this.app.colliders.addCylinder(x,z,.45*s,this.ground(x,z)-.2,this.ground(x,z)+s*.7);
+   await this.add('boulder',x,z,yaw,s);
   }
   // Layer broad-leaf runners and grass over the sandy-soil transition behind the hut.
   for(let j=0;j<24;j++){
@@ -122,7 +180,7 @@ export class Scenery{
     const t=i-len/2,bend=Math.sin(i/len*Math.PI)*1.1;
     const at=(side)=>[x+Math.cos(yaw)*t-Math.sin(yaw)*(side+bend),z+Math.sin(yaw)*t+Math.cos(yaw)*(side+bend)];
     const [cx,cz]=at(0),h=this.ground(cx,cz);
-    for(const side of [-2.9,2.9]){const [px,pz]=at(side);const base=Math.min(h,this.ground(px,pz))-.55;this.asset('boulder',px,pz,yaw+.6,[2.5,4.5,2.8],base);this.app.colliders.addCylinder(px,pz,.95,base,base+3);}
+    for(const side of [-2.9,2.9]){const [px,pz]=at(side);const base=Math.min(h,this.ground(px,pz))-.55;this.asset('boulder',px,pz,yaw+.6,[2.5,4.5,2.8],base);}
     this.asset('boulder',cx,cz,yaw+1.57,[4.6,1.7,3.8],h+3.3+.35*Math.sin(i));
    }
   }
@@ -131,11 +189,15 @@ export class Scenery{
   this.asset('rainmill',1364,-667,.55,.75);this.asset('shipwreck-bow',-35,2004,1.05,1.0);
   this.asset('watchtower-scrap',-106,-250,.4,.85);
   this.asset('bulkhead_wheel',1377,-688,0,.6,this.ground(1377,-688)+.9);
-  this.asset('lagoon_outrigger',-10,550,.2,1,.23);this.ferrySlot=this.stream.at(-1);
+  this.moorFirstFerry();
   this.asset('lagoon_outrigger',57.8,-20,.1,.72,.23);this.returnFerrySlot=this.stream.at(-1);
   this.asset('lagoon_outrigger',77,52,-.6,1.2,.23);this.rescueSlot=this.stream.at(-1);
   for(const z of [535,541,547])this.asset('fishing_pier',-10,z,0,.8,1.2);
-  this.box(-10,1.14,541,1.7,.25,18,0,true,false);
+  // Landmarks: the grounded wreck and its chest in the pine cove, the cape lookout tower, and the two mangrove canoes.
+  this.asset('shipwreck-bow',1387,-817,-.85+Math.PI,1.0);this.asset('treasure-chest',1376,-806,-.85+Math.PI,1.0);
+  this.asset('watchtower-scrap',-1234,-871,.4,1.0);
+  this.asset('lagoon_outrigger',-629,-207,.6,1);this.asset('lagoon_outrigger',-545,-170,.2,1);
+  this.box(firstPier.x,firstPier.top-.125,firstPier.z,firstPier.width,.25,firstPier.length,0,true,false);
   detailLandscape(this);this.coastalUpdate=makeCoastalWorks(this);dressWorksites(this);dressCaves(this,caves);
   this.streamNear(0,520);
  }
@@ -147,7 +209,7 @@ export class Scenery{
   const root=new Group();root.position.set(b.x,b.y,b.z);root.rotation.y=b.yaw;this.app.scene.add(root);
   const assetId={B02:'camping-tent',B04:'campfire-ring',B31:'flat-bottom-boat'}[id];
   if(assetId){const origin=this.add(assetId,0,0,0,1,0,root);origin.catch(e=>this.errors.push(e.message));}
-  else if(id==='B01'){for(let j=0;j<8;j++)board(.1,.065,1.75,(j-3.5)*.106,.05,0,0,LAYER.ROPE);K.geometry(Shapes.cylinder(.14,.14,.76),place(0,.16,-.73,0,0,Math.PI/2),{layer:LAYER.ROPE});}
+  else if(id==='B01')addRushBed(K);
   else if(id==='B37'){board(.72,.09,.43,0,.42,0);for(const x of [-.27,.27])for(const z of [-.15,.15])board(.09,.42,.09,x,.21,z);}
   else if(id==='B20'||id==='B21'){for(let j=0;j<3;j++)for(let i=0;i<4;i++)board(.34,.19,.68,(i-1.5)*.35,.1+j*.2,0,0,LAYER.TIN);K.prop('metal_toolbox',place(.16,.62,0,0,0,0,.65));if(id==='B21')board(.22,1.35,.22,-.52,.82,0,0,LAYER.TIN);}
   else if(id==='B22'||id==='B23'){K.prop('wooden_bucket_01',place(0,0,0,0,0,0,id==='B23'?1.7:1));if(id==='B22'){for(const x of [-.36,.36])board(.09,1.3,.09,x,.65,0);board(.9,.1,.6,0,1.23,0);K.geometry(Shapes.cylinder(.23,.09,.3),place(0,1.08,0),{layer:LAYER.TIN});}}
@@ -170,6 +232,7 @@ export class Scenery{
    if(id!=='B13')block(0,h,0,w,.13,d,true);
   }else if(id==='B17'){K.corrugated(w,d,place(0,h*.4,0,0,.22));}
   else if(id==='B07'||id==='B38'||id==='B26'){board(.12,h,.12,0,h/2,0);board(w,.3,.05,.18,h-.25,0,0,LAYER.PAINTED);}
+  else if(id==='B40'){for(const [x,z] of [[-.32,-.32],[.32,-.32],[-.32,.32],[.32,.32]])board(.07,.46,.07,x,.23,z);board(w,.06,d,0,.03,0);K.geometry(Shapes.torus(.27,.022),place(0,.5,0));for(const [x,z] of [[-.32,.32],[.32,-.32]])K.rope([new Vector3(x,.46,z),new Vector3(0,.5,0)],.012);}
   else{board(w,h,d,0,h/2,0);block(0,h/2,0,w,h,d);}
   if(K.pos.length){root.ownedGeometry=K.build();const m=new Mesh(root.ownedGeometry,this.kit.material);m.castShadow=!preview;m.receiveShadow=true;root.add(m);}
   if(!preview){
@@ -179,7 +242,17 @@ export class Scenery{
   return root;
  }
  demolish(b){const rec=this.drawn.get(b.uid);if(!rec)return;this.app.scene.remove(rec.root);rec.root.ownedGeometry?.dispose();if(rec.light){const sources=this.app.localLights.sources;const index=sources.indexOf(rec.light);if(index>=0)sources.splice(index,1);}for(const c of rec.solid)this.app.colliders.removeBox(c);this.drawn.delete(b.uid);}
+ updateFruit(state){
+  for(const p of this.fruitSites){
+   const picked=(state.cool[p.id]||0)>state.clock;
+   if(!!p.picked===picked)continue;
+   p.mesh.geometry=this.prop('gather',picked?'fruit-picked':'fruit');
+   p.picked=picked;
+  }
+ }
  update(dt,state,player){
+  this.updateFruit(state);
+  for(const deck of this.ferryDeck)deck.walkable=!!this.ferrySlot.obj?.visible;
   this.coastalUpdate(state);this.slipLayers.forEach((m,i)=>m.visible=state.has(['keel','planks','seams','launch'][i])&&!state.has('launch'));
   for(const [l,b] of this.beaconMeshes)b.visible=state.has(l.id)&&(state.ending!=='stay'||Math.sin(state.clock*2+l.source.phase)>.2);
   this.state=state;for(const gate of this.gates)gate.collider.solid=!state.has(gate.v.gate);

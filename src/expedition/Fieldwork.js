@@ -255,9 +255,14 @@ export class Fieldwork{
    else if(s.bag.spear&&[43,44,45].includes(id))record(id,a.x,a.y,a.z,'狩猎',3.2,{actor:a});
   }
   const fish=this.app.reef.fish;
-  if(s.bag.island_capture_tool)for(const g of fish.activeGroups){
+  for(const g of fish.activeGroups){
    const id=g.surveyId??fishTypes.indexOf(g.sp.model);
-   if(id<0||id>15||near(g.center.x,g.center.z,p)>40)continue;
+   if(id===82){
+    const k=g.offset*3;
+    if(!s.evidence?.['field-manta'])record(id,fish.pos[k],fish.pos[k+1],fish.pos[k+2],'观察',8,{observation:true});
+    continue;
+   }
+   if(!s.bag.island_capture_tool||id<0||id>15||near(g.center.x,g.center.z,p)>40)continue;
    for(let j=g.offset;j<g.offset+g.count;j++){
     const k=j*3;
     if(!fish.unavailable(j))record(id,fish.pos[k],fish.pos[k+1],fish.pos[k+2],'网捕',3.2,{fishIndex:j,populationKey:fish.populationKey(j)});
@@ -267,6 +272,11 @@ export class Fieldwork{
  }
  interact(p){
   const g=this.game,s=g.state,b=g.book;
+  if(p.observation){
+   const detail=fieldList[p.species][3];s.evidence??={};
+   if(!s.evidence['field-manta']){s.evidence['field-manta']=detail;s.journal.push({title:'观察 · 蝠鲼',text:detail});}
+   b.feedback('蝠鲼已记入航海日志。');g.save();return;
+  }
   if(p.boss){g.encounter.begin(p,0);return;}
   if(p.actor){
    if(!s.bag.spear||s.populations[p.actor.serial]>s.clock)return;

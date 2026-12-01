@@ -1,5 +1,6 @@
+import {gardenGeometry} from './reef/AbyssalLife.js';
 import {OpenSea} from '../expedition/OpenSea.js';
-import {coastalProfiles,populateCoasts} from '../expedition/ReefLife.js';
+import {coastalProfiles,populateCoasts,populateCoralGardenFish} from '../expedition/ReefLife.js';
 import * as THREE from '../engine/index.js';
 import { mulberry32 } from '../util/Noise.js';
 import { ReefBatch } from './reef/ReefBatch.js';
@@ -67,6 +68,7 @@ const BEHAVIOUR = {
 	grouper: { model: 'grouper', length: [ 0.6, 0.85 ], mode: 'lurk', cruise: 0.15, max: 1.2, burst: 3, accel: 1.5, sep: 1, nbr: 2, wSep: 1, wAli: 0, wCoh: 0, wGoal: 0.8, flee: 3, depth: [ 0.0, 0.05 ], homeRadius: 2.5, amp: 0.04, freq: [ 0.6, 0.6 ], band: [ 5, 16 ] },
 	barracuda: { model: 'barracuda', length: [ 1.0, 1.35 ], mode: 'solo', cruise: 0.15, max: 1.2, burst: 3, accel: 1.2, sep: 1, nbr: 2, wSep: 1, wAli: 0, wCoh: 0, wGoal: 0.6, depth: [ 0.3, 0.6 ], homeRadius: 10, amp: 0.035, freq: [ 0.5, 0.8 ], band: [ 4, 16 ] },
 	jack: { model: 'jack', length: [ 0.4, 0.6 ], mode: 'patrol', cruise: 1.1, max: 2.6, burst: 5, accel: 3, sep: 2, nbr: 5, wAli: 1.4, wCoh: 0.9, wGoal: 0.9, flee: 4, depth: [ 0.25, 0.6 ], homeRadius: 20, amp: 0.07, freq: [ 1.6, 0.8 ], band: [ 6, 20 ] },
+	manta: {model:'manta',length:[1.7,2.1],mode:'cruise',cruise:.30,max:.8,burst:1.3,accel:.65,depth:[.45,.7],minDepth:5,homeRadius:8,amp:.26,freq:[.4,.42]},
 	eagleRay: { model: 'eagleRay', length: [ 1.6, 2.0 ], mode: 'cruise', cruise: 0.35, max: 0.9, burst: 1.8, accel: 0.8, sep: 1, nbr: 2, wSep: 1, wAli: 0, wCoh: 0, wGoal: 0.8, flee: 5, depth: [ 0.25, 0.55 ], homeRadius: 30, amp: 0.13, freq: [ 0.45, 0.2 ], band: [ 6, 20 ] },
 	stingray: { model: 'stingray', length: [ 0.9, 1.3 ], mode: 'glide', cruise: 0.3, max: 0.8, burst: 1.6, accel: 0.8, sep: 1, nbr: 2, wSep: 1, wAli: 0, wCoh: 0, wGoal: 0.8, flee: 3.5, depth: [ 0, 0 ], homeRadius: 14, amp: 0.05, freq: [ 0.9, 0.5 ], band: [ 2.5, 16 ] },
 	turtle: { model: 'turtle', length: [ 0.9, 1.1 ], mode: 'turtle', cruise: 0.3, max: 0.8, burst: 1.4, accel: 0.6, sep: 1, nbr: 2, wSep: 1, wAli: 0, wCoh: 0, wGoal: 0.7, flee: 4, depth: [ 0.15, 0.6 ], homeRadius: 25, amp: 0, freq: [ 0.3, 0.25 ], ceiling: - 0.25, band: [ 3, 12 ] },
@@ -95,7 +97,9 @@ function buildModels( names ) {
 
 		first[ name ] = kinds.length;
 		let geos;
-		if ( name === 'stingray' || name === 'eagleRay' ) {
+		if(name==='manta'||name==='silverside'){
+        geos=[0,1,2,3].map(lod=>gardenGeometry(name==='manta'?'manta':'fish',lod));
+    } else if ( name === 'stingray' || name === 'eagleRay' ) {
 
 			const eagle = name === 'eagleRay';
 			const g1 = rayGeometry( { lod: 1, eagle } );
@@ -159,7 +163,7 @@ export class FishSchools {
 	// floorAt( x, z ): highest obstacle (seabed or reef); anchors: [ [ x, z ], ... ] coral heads;
 	// bay: also populate the bay, the pier and the beach; shoreField (optional, ShoreField.js)
 	// locates the breakers (without it every beach counts as fully exposed)
-	constructor( { parent, terrain, floorAt = null, center, radius, anchors = [], seed = 23, bay = true, shoreField = null } ) {
+	constructor( { parent, terrain, floorAt = null, center, radius, anchors = [], coralGardens = [], seed = 23, bay = true, shoreField = null } ) {
 
 		this.terrain = terrain;
 		this.floorAt = floorAt ?? ( ( x, z ) => terrain.heightAt( x, z ) );
@@ -178,7 +182,11 @@ export class FishSchools {
 		this.groups = [];
 		this.n = 0;
 		this.layout( bay );
-		if(bay){populateCoasts(this);this.openSea=new OpenSea(this,BEHAVIOUR);}
+		if ( bay ) {
+			populateCoasts( this );
+			this.openSea = new OpenSea( this, BEHAVIOUR );
+			populateCoralGardenFish( this, coralGardens, BEHAVIOUR );
+		}
 
 		// ---- models
 		const models = [ ...new Set( this.groups.map( ( g ) => g.sp.model ) ) ];
@@ -1494,7 +1502,7 @@ export class FishSchools {
 			_sphere.center.copy( g.center );
 			_sphere.radius = g.radius + 2;
 			if ( ! _frustum.intersectsSphere( _sphere ) ) continue;
-			const turtle = sp.mode === 'turtle', ray = sp.model === 'stingray' || sp.model === 'eagleRay';
+			const turtle = sp.mode === 'turtle', ray = sp.model === 'stingray' || sp.model === 'eagleRay' || sp.model === 'manta';
 			for ( let a = 0; a < g.count; a ++ ) {
 
 				const i = g.offset + a, i3 = i * 3;

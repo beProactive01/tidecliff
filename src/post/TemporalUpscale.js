@@ -334,17 +334,32 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		}
 	}
 	let vs = vec2i( textureDimensions( taauVelocity ) );
-	let velocity = textureLoad( taauVelocity, clamp( closestPositionTexel, vec2i( 0 ), vs - 1 ), 0 ).xy;
+	let foregroundMotion = textureLoad( taauVelocity, clamp( closestPositionTexel, vec2i( 0 ), vs - 1 ), 0 );
+	let isEdge = farthestDepth - closestDepth > taau.edgeDepthDiff;
+	var motion = foregroundMotion;
+	var sampleDepth = closestDepth;
+	var trackCenter = false;
+	let centerMotion = textureLoad( taauVelocity, clamp( closestTap, vec2i( 0 ), vs - 1 ), 0 );
+	let speck = centerMotion.z > 1.5;
+	if ( isEdge || foregroundMotion.z > 1.5 ) {
+		// During a turn, reproject the surface actually visible at the tap. A nearby foreground
+		// leaf otherwise supplies the motion/depth even to the newly revealed ground behind it.
+		trackCenter = foregroundMotion.z > 1.5 || max( length( foregroundMotion.xy * outSize ), length( centerMotion.xy * outSize ) ) > 0.65;
+		if ( trackCenter ) {
+			motion = centerMotion;
+			sampleDepth = taauDepthAt( closestTap );
+		}
+	}
+	let velocity = motion.xy;
 	let historyUV = uv - velocity;
 	let hrVelocity = length( velocity * outSize ); // output pixels per frame
-	let isEdge = farthestDepth - closestDepth > taau.edgeDepthDiff;
-	let isDisocclusion = closestDepth - taauPreviousDepth( historyUV ) > taau.depthThreshold;
+	let isDisocclusion = sampleDepth - taauPreviousDepth( historyUV ) > taau.depthThreshold;
 	// the water surface keeps its history (its depth changes with the waves, not with occlusion)
 	let ms = vec2i( textureDimensions( taauMask ) );
 	let isWater = taau.hasWaterMask > 0.5 && textureLoad( taauMask, clamp( closestTap, vec2i( 0 ), ms - 1 ), 0 ).g > 0.5;
 	let isExistingSample = taauInside( historyUV );
-	let depthClip = select( 0.0, 1.0, isDisocclusion && ! isEdge && ! isWater );
-	let isNewSample = ! isExistingSample || taau.reset > 0.5;
+	let depthClip = select( 0.0, 1.0, isDisocclusion && ( ! isEdge || trackCenter ) && ! isWater );
+	var isNewSample = ! isExistingSample || taau.reset > 0.5 || speck;
 
 	// ---- history (FSR2 ReprojectHistoryColor / ReprojectHistoryLockStatus)
 	var historyColor = vec3f( 0.0 );
@@ -353,12 +368,17 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 	var inMotionLastFrame = false;
 	var blurPrev = 0.0;
 	if ( ! isNewSample ) {
-		historyColor = taauToYCoCg( min( taauSampleHistory( historyUV ).rgb * exposure, vec3f( 65504.0 ) ) );
 		let ls = textureSampleLevel( taauLock, smpLinearClamp, historyUV, 0.0 );
-		lockStatus = ls.xy;
-		temporalReactive = sat( abs( ls.z ) );
-		inMotionLastFrame = ls.z < 0.0;
-		blurPrev = ls.w;
+		// A negative lock marks the last frame's particle footprint, including where
+		// the current tap has returned to open water. Clear its history there as well.
+		isNewSample = ls.x < -0.08;
+		if ( ! isNewSample ) {
+			historyColor = taauToYCoCg( min( taauSampleHistory( historyUV ).rgb * exposure, vec3f( 65504.0 ) ) );
+			lockStatus = ls.xy;
+			temporalReactive = sat( abs( ls.z ) );
+			inMotionLastFrame = ls.z < 0.0;
+			blurPrev = ls.w;
+		}
 	}
 
 	// ---- the 3x3 input taps: prepared (exposed) YCoCg colour, lock luma
@@ -532,6 +552,16 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		let up = taauToYCoCg( taauTonemap( taauFromYCoCg( upsampled ) ) );
 		let hi = taauToYCoCg( taauTonemap( taauFromYCoCg( historyColor ) ) );
 		outColor = taauTonemapInverse( taauFromYCoCg( mix( hi, up, alpha ) ) );
+
+		// A dithered silhouette alternates between leaf and background. Average radiance
+		// across both while stationary, then hand back to the normal motion response.
+		if ( motion.z > 0.5 && isEdge && !trackCenter && !isWater && !isDisocclusion && !inMotionLastFrame ) {
+			let keep = ( 1.0 - smoothstep( 0.02, 0.15, hrVelocity ) ) * ( 1.0 - smoothstep( 0.4, 0.8, luminanceDiff ) );
+			let leafAlpha = min( alpha, 0.125 );
+			let leafColor = taauFromYCoCg( mix( clamp( historyColor, aabbMin, aabbMax ), upsampled, leafAlpha ) );
+			outColor = mix( outColor, leafColor, keep );
+			alphaOut = mix( alpha, leafAlpha, keep );
+		}
 	}
 
 	// ---- lock lifetime (FSR2 FinalizeLockStatus)
@@ -550,7 +580,7 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 
 	var out: TaauOut;
 	out.color = vec4f( max( outColor, vec3f( 0.0 ) ) / exposure, 1.0 );
-	out.lock = vec4f( lockStatus, newReactive, select( blurAcc * ( 1.0 - alphaOut ), 0.0, isNewSample ) );
+	out.lock = vec4f( select( lockStatus.x, -4.0, speck ), lockStatus.y, newReactive, select( blurAcc * ( 1.0 - alphaOut ), 0.0, isNewSample ) );
 	out.lumaHistory = lumaHist;
 DEBUG_OUTPUT
 	return out;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Voyage,pieces} from '../src/expedition/Voyage.js';
-import {placement,storeItem,drawWater,climate} from '../src/expedition/Camp.js';
+import {placement,restoreHutBed,storeItem,drawWater,climate} from '../src/expedition/Camp.js';
 import {apparatus,operationFor,turnDial} from '../src/expedition/FieldOperations.js';
 import {sites,route} from '../src/expedition/Route.js';
 import {restored,surveySites,projects} from '../src/expedition/CoastalSurvey.js';
@@ -92,11 +92,20 @@ previous.clock+=820;assert.equal(previous.resourceStatus(drift),'');
  assert.equal(s.bag.sounding_lead,1);assert.equal(s.bag.depth_spool,0);
 }
 
-const hut={...world,objects:[],hutFloor:{center:{x:0,z:0},top:2.8,half:{x:2.18,z:1.92}},
+const hut={...world,objects:[],hutFloor:{center:{x:0,z:0},top:2.8,half:{x:2.18,z:1.92},postEnds:[{x:0,z:.705,yaw:0}]},
  hutWalls:[{center:{x:0,z:-1.65},half:{x:2,z:.07},rotY:0}]};
 const bedPose=(x,z,yaw)=>placement(defs.get('B01'),{x,z,yaw},hut,defs);
-assert.equal(bedPose(0,0,0).y,hut.hutFloor.top);
+assert.equal(bedPose(0,0,0).y,hut.hutFloor.top+.02);
+assert.equal(bedPose(0,0,Math.PI/2).y,hut.hutFloor.top);
 assert.equal(bedPose(0,0,0).err,'');
 assert(bedPose(0,-.7,0).err,'bed clipping the rear wall');
 assert(bedPose(1.6,0,Math.PI/2).err,'rotated bed hanging off floor');
 assert.equal(bedPose(8,0,0).y,2,'beach remains at terrain height');
+const savedMat={id:'B01',x:0,z:0,y:hut.hutFloor.top,yaw:0},matSize=defs.get('B01').size;
+restoreHutBed(savedMat,hut.hutFloor,matSize);
+assert.equal(savedMat.y,bedPose(0,0,0).y);
+restoreHutBed(savedMat,hut.hutFloor,matSize);
+assert.equal(savedMat.y,bedPose(0,0,0).y,'reload must not add height again');
+for(const keep of [{...savedMat,x:8,y:2},{...savedMat,support:7,y:3.2}]){
+ const before=keep.y;restoreHutBed(keep,hut.hutFloor,matSize);assert.equal(keep.y,before);
+}

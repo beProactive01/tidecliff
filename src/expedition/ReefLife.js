@@ -1,6 +1,8 @@
 import {shelfPatches} from './Shelf.js';
 import {mulberry32} from '../util/Noise.js';
 import {reefHabitats} from './ReefHabitats.js';
+import {coralCanyonPoint} from './CoralCanyon.js';
+import {landings} from './Trails.js';
 // Native Tidewater fish anatomy, swimming, school cohesion and LODs. Each additional profile
 // adjusts its cross sections, eye, tail and swimming niche before the instanced batches are built.
 export const fishTypes=['silverside','schooljack','pompano','mullet','frenchgrunt','grunt','yellowtail','greysnapper','wrasse','parrot','territorial','sergeant','goby','flounder','squirrel','angel','grouper','tarpon','barracuda','dolphinfish','kingfish','eagleRay','turtle'];
@@ -77,6 +79,71 @@ export function populateCoasts(schools){
    const path=[-12,-6,0,6,12].map(t=>[x-t*Math.sin(angle),z+t*Math.cos(angle)])
     .filter(([px,pz])=>schools.depthAt(px,pz)>5 && schools.floorAt(px,pz)<-4);
    schools.addGroup('blacktip',1,{x,z,r:9,band,path});
+  }
+ }
+ for(const [x,z] of [[5,577],[-48,2027]]){
+  const resident=schools.addGroup('manta',1,{x,z,r:8,band:[5,200]});
+  resident.surveyId=82;
+ }
+}
+
+// Append residents after the fixed survey and open-sea populations so existing
+// save indices stay stable. Small reef fish use separate heights and territories.
+export function populateCoralGardenFish(schools,gardens,behaviour){
+ function add(site,type,count,x,z,depth,homeRadius,mode){
+  const zone={x,z,r:homeRadius,band:[2.4,25]};
+  if(!schools.fits(behaviour[type],zone,x,z))return;
+  const group=schools.addGroup(type,count,zone);
+  group.sp={...group.sp,depth,homeRadius,mode:mode??group.sp.mode};
+  group.coralGarden=site.id;
+  return group;
+ }
+ for(const [i,site] of gardens.entries()){
+  const {x,z}=site;
+  if(site.canyon){
+   for(const [s,offset,type,count,depth,r,mode] of [
+    [6.7,2.1,'clownfish',4,[.11,.24],1.3],
+    [10.5,-3.8,'butterflyfish',5,[.21,.43],2.8],
+    [13.8,.7,'chromis',15,[.35,.58],3.0,'school'],
+    [17.2,-.5,'frenchgrunt',14,[.23,.39],2.8,'school'],
+    [20.2,3.7,'parrot',3,[.15,.28],2.7],
+    [23.4,.4,'butterflyfish',6,[.18,.34],2.8],
+    [26.1,-1.2,'tang',8,[.32,.55],2.8],
+    [29.8,.3,'chromis',17,[.42,.62],3.5,'school'],
+    [32.9,2.0,'sergeant',8,[.34,.56],2.5],
+   ]){
+    const [px,pz]=coralCanyonPoint(s,offset);
+    add(site,type,count,px,pz,depth,r,mode);
+   }
+   continue;
+  }
+  const schooling=i%3===0?'chromis':i%3===1?'frenchgrunt':'sergeant';
+  add(site,schooling,10+i%5,x,z,[.30,.59],3.1,'school');
+  add(site,'butterflyfish',4,x+2.2,z-1.2,[.16,.36],2.6);
+  add(site,['clownfish','tang','parrot','wrasse'][i%4],4,x-2.6,z+1.6,[.09,.25],1.8);
+ }
+ // Put schools within a short swim of the landings themselves, including places
+ // where the closest established reef habitat lies on the far side of the island.
+ for(const [i,dock] of [{id:'port-dock',x:54,z:40,dx:0,dz:1},...landings()].entries()){
+  const {id,x,z,dx,dz}=dock;
+  for(const [side,min,max,type,count,depth] of [
+   [-1,2.9,6.5,i%2?'sergeant':'frenchgrunt',14,[.35,.62]],
+   [1,2.6,7.0,'butterflyfish',7,[.24,.53]],
+   [0,5.0,10.5,i%2?'tang':'parrot',8,[.17,.41]],
+  ]){
+   for(let across=6;across<=18;across+=4){
+    let found=false;
+    for(let out=6;out<=54;out+=2){
+     const px=x+dx*out-dz*side*across,pz=z+dz*out+dx*side*across;
+     const wet=-schools.floorAt(px,pz);
+     if(wet<min||wet>max)continue;
+     if(add({id},type,count,px,pz,depth,side===0?3.6:2.9,type==='frenchgrunt'||type==='sergeant'?'school':undefined)){
+      found=true;
+      break;
+     }
+    }
+    if(found||side===0)break;
+   }
   }
  }
 }

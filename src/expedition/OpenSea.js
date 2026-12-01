@@ -38,7 +38,7 @@ export class OpenSea {
   }
  }
  key(i){
-  if(i<this.first)return 'fish-'+i;
+  if(i<this.first||i>=this.first+this.owners.length)return 'fish-'+i;
   const g=this.owners[i-this.first];
   return g?.resident && i<g.offset+g.count ? g.populationPrefix+(i-g.offset) : undefined;
  }

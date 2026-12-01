@@ -646,7 +646,12 @@ fn vegCanopyMask( in: FragInput, L: vec4f ) -> bool {
 	// cards seen edge-on thin out (no sliver lines through the crown)
 	let facing = abs( dot( normalize( cross( dpdx( in.P ), dpdy( in.P ) ) ), in.V ) );
 	let thr = vegCoverageThreshold( in.uv ) + ( 1.0 - smoothstep( 0.08, 0.35, facing ) ) * 0.45;
-	return ( isBark || L.x > thr ) && bayer4( in.pixel ) >= fade;
+	let coverage = L.x - thr;
+	var offset = 0.0;
+#if PASS_MAIN
+	offset = foliageCoverageOffset( in.pixel, min( 0.20, 0.45 * fwidth( coverage ) ) );
+#endif
+	return ( isBark || coverage > offset ) && bayer4( in.pixel ) >= fade;
 }
 fn vegCanopyLeaf( in: FragInput ) -> vec4f {
 	let part = in.vs.vMat.x;
@@ -720,6 +725,7 @@ export function createCanopyMaterial( leafAtlas ) {
 	s.translucency = vec3f( 0.0 );
 	if ( ! isBark ) { s.translucency = vegTranslucency( albedo, geoN, 0.5, in.P ) * ( ao * 0.6 + 0.4 ); }`,
 		shadow: 'return vegCanopyMask( in, vegCanopyLeaf( in ) );',
+		output: 'r.velocity.z = select( 0.0, 1.0, in.vs.vMat.x >= 0.5 && in.vs.vMat.x <= 4.5 );',
 	} );
 	return mat;
 

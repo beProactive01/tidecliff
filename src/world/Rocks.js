@@ -36,27 +36,27 @@ export class Rocks {
 		this.instances = this._place( mulberry32( seed ) );
 		const t1 = performance.now();
 
-		if ( colliders ) {
-
-			for ( const r of this.instances ) {
-
-				// emergent rocks only (submerged ones would snag boats that the eye cannot see)
-				const top = r.y + r.size * r.sy * 0.8;
-				if ( r.size < 0.9 || top < - 0.3 ) continue;
-				colliders.addCylinder( r.x, r.z, r.size * 0.75, r.y - r.size * 0.5, top, { tag: 'rock' } );
-
-			}
-
-		}
-
 		this.material = this._createMaterial( sunShadow );
 		this.meshes = [];
 		this.buckets = [];
+		const collisionBounds = new THREE.Box3();
 		for ( let s = 0; s < ROCK_STYLES.length; s ++ ) {
 
 			const members = this.instances.filter( ( r ) => r.style === s );
 			const near = buildRockGeometry( s, 17 + s * 101, NEAR_SUBDIV );
 			const far = buildRockGeometry( s, 17 + s * 101, FAR_SUBDIV );
+			if ( colliders ) {
+				near.computeBoundingBox();
+				for ( const r of members ) {
+					collisionBounds.copy( near.boundingBox ).applyMatrix4( r.matrix );
+					const { min, max } = collisionBounds;
+					const top = max.y - ( max.y - min.y ) * 0.10;
+					// Skip pebbles and the part of an outcrop already buried in the ground.
+					if ( top < - 0.3 || top - this.terrainData.heightAt( r.x, r.z ) < 0.38 ) continue;
+					const radius = Math.min( max.x - min.x, max.z - min.z ) * 0.39;
+					colliders.addCylinder( ( min.x + max.x ) * 0.5, ( min.z + max.z ) * 0.5, radius, min.y, top, { tag: 'rock' } );
+				}
+			}
 			const mk = ( geo, name ) => {
 
 				const g = geo.clone();
@@ -196,7 +196,7 @@ export class Rocks {
 			const rq = new THREE.Quaternion().setFromEuler( new THREE.Euler( ( rand() - 0.5 ) * tt, 0, ( rand() - 0.5 ) * tt ) );
 			q.premultiply( rq ).premultiply( tq );
 			const m = new THREE.Matrix4().compose( new THREE.Vector3( x, y, z ), q, new THREE.Vector3( sx, sy, sz ) );
-			out.push( { x, y, z, size, sy: sy / size, style, matrix: m, radius: Math.max( sx, sy, sz ) * 1.5 } );
+			out.push( { x, y, z, size, style, matrix: m, radius: Math.max( sx, sy, sz ) * 1.5 } );
 			occupy( x, z, size );
 			return true;
 

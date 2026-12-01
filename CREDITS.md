@@ -3,6 +3,15 @@
 The code in this repository is released under the MIT license (see `LICENSE`). The third-party
 assets below keep their own licences.
 
+## Code and rendering references
+
+The ocean simulation and WebGPU renderer include code from Daniel Greenheck's Tidewater at revision
+`4811ba48d795197de5621985f404e765c0b7c0ef`. The MIT notice and copyright for DRG Software Solutions LLC
+ship in `LICENSE`. [Source snapshot](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef)
+
+Solstice's indirect lighting informed the directional ground-bounce changes in Saltwater Days.
+[Solstice renderer](https://github.com/SamG-Coder/solstice)
+
 ## Audio: `public/audio/`
 
 42 field recordings from [Freesound](https://freesound.org), all released under
@@ -98,6 +107,23 @@ The browser build uses the models, textures and detail levels listed in
 [model credits and adaptation notes](public/models/tidecliff/CREDITS.md) for their
 sources, including material inherited from the earlier Tidecliff prototype.
 
+## Shore gathering props and emergency sleeping mat
+
+The driftwood, scallop valves, flint, sedges, berry shrubs and woven sleeping mat are original, code-generated geometry in [ShoreFinds.js](src/expedition/ShoreFinds.js). Their wood grain, flint surface and rush weave are procedural materials in [StallKit.js](src/game/StallKit.js).
+
+## Abyssal Garden
+
+[Abyssal Garden](https://github.com/Noniv/abyssal-garden) by Maksymilian Dendura (Noniv), copyright 2026, MIT. Saltwater Days adapts its kelp, ribbon foliage, fish and manta geometry, branching and fan corals, four sponge forms, and synthesized dive bubbles. The underwater compositor adapts the W_WATER caustic transmission field, W_RAYS half-resolution light shafts and fogIn directional skylight to the game’s live waves, solar lighting and waterline. The South Reef scenery uses the same low-to-high frequency layering and branch-tip lighting approach for its original limestone terraces, sand and coral banks. The South Reef seabed uses the original Surface Nets mesher and adapts the W_DENS operators, W_SOLID triplanar blend and fogIn daylight integration to its own terrain layout, substrate and tidal lighting. The complete upstream notice ships in `licenses/abyssal-garden-MIT.txt` in the game distribution.
+
+| Upstream source at the imported revision | SHA-256 |
+|---|---|
+| [source/src/world.js](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/source/src/world.js) | `7fc2821ecc95c4284a29fab3a6d6db77998be1872a65c2831de76ccb83719e73` |
+| [source/src/shaders.js](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/source/src/shaders.js) | `a4744f7b16a2c3930e5097175937e6556fd3d82b668fbcb457154981eec87b29` |
+| [source/src/audio.js](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/source/src/audio.js) | `efd4feba3e36b2b5b7d3faf33a04f3c87df1f3999679e25185e297fd427076e7` |
+| [source/src/main.js](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/source/src/main.js) | `aac0fa8d0f90b1ba0f5240e62dacfcc77e713a990616072f220f95b273c03632` |
+| [source/src/math.js](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/source/src/math.js) | `a792e5547d7f8011e39231e979b8abb592e1ad306fad67ed583af5aa0e549cae` |
+| [LICENSE](https://github.com/Noniv/abyssal-garden/blob/a596354eff400d458bc2aeb9bdf5e0a9734b2bcf/LICENSE) | `b108a76735ab7cc0eab686fc3e85ca668bdb8866977093846d01bac5b6440453` |
+
 ## Forest field models
 
 - [Goat](https://sketchfab.com/3d-models/goat-2624ac2ce2364930ba2d5f70eb7aa1ea) by hendrikReyneke, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Adjusted scale and authored a nine-joint grazing and walking rig.
@@ -109,3 +135,7 @@ sources, including material inherited from the earlier Tidecliff prototype.
 ### 随身行囊与日志插图
 
 `public/ui/fieldbook/items/` 使用内置 ImageGen 原创生成。物品按游戏道具表绘成五张四乘四图集，采用统一的浅色底、自然侧光和写实材质，再按物品裁切。日志、图鉴和建造页的环境照片来自本项目的实机截图。
+
+## 南岸摆渡船
+
+船体沿用项目原有的 `lagoon_outrigger.glb`。船漆底图由 OpenAI ImageGen 为本项目生成，原图位于 `tools/props/ferry-paint-source.jpg`（SHA-256 `40089774e3a67d320d6da5b072ab7e334abb1294c8ced36267b16836e17671d8`）。三色船漆、凹凸和粗糙度来自同一张底图。棚布、编绳护舷和 UV 由 `tools/props/finish-ferry.py` 生成。

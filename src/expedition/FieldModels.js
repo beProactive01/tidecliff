@@ -1,3 +1,4 @@
+import {gardenGeometry} from '../world/reef/AbyssalLife.js';
 import {Mesh} from '../engine/index.js';
 import {floweringPlant} from './FloweringPlants.js';
 import {openWaterAnimal} from './OpenWaterAnimals.js';
@@ -17,7 +18,7 @@ const pigments={30:0x816548,75:0x466e34,77:0xab8c64,79:0xd09a71,80:0xa59972,81:0
 
 function resident(id){
  if(reefShapes[id]){
-  const geometry=reef[reefShapes[id]](mulberry32(id*1829+7),0);
+  const geometry=id===75?gardenGeometry('ribbon',0,id):reef[reefShapes[id]](mulberry32(id*1829+7),0);
   const obj=new Mesh(geometry,standard({name:'Field reef '+id,color:pigments[id],roughness:.75,side:'double'}));
   obj.receiveShadow=true;return obj;
  }

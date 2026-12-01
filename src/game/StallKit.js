@@ -24,7 +24,7 @@ import { standard } from '../materials/Materials.js';
 //           -7 enamel scale dial (atlas at aUV2)
 // Textures are loaded once (loadStallAssets) and shared by both stalls.
 
-export const LAYER = { WALL: 0, DECK: 1, TIN: 2, PAINTED: 3, PROP: 100, ICE: - 1, SIGN: - 2, CHALK: - 3, PLAIN: - 4, ROPE: - 5, FLOAT: - 6, DIAL: - 7 };
+export const LAYER = { WALL: 0, DECK: 1, TIN: 2, PAINTED: 3, PROP: 100, ICE: - 1, SIGN: - 2, CHALK: - 3, PLAIN: - 4, ROPE: - 5, FLOAT: - 6, DIAL: - 7, DRIFTWOOD: - 8, RUSH_MAT: - 9, FLINT: - 10 };
 // metres covered by one repeat of each surface texture, and which uv axis the boards / ribs follow
 const SURF = [
 	{ name: 'weathered_brown_planks', size: 1.8, grain: 'u' },
@@ -293,7 +293,7 @@ export function createStallMaterial( assets ) {
 		alb = tint * mix( 0.55, 1.05, strand ) * mix( 0.85, 1.05, fibre ) * mix( 0.8, 1.0, skFbm( P * 6.0 ) );
 		rough = 0.95;
 		nrm = skBump( P, N0, strand * 0.0025 + fibre * 0.0003 );
-	} else {
+	} else if ( L > -7.5 ) {
 		// sun-faded painted float or fender: chalky, chipped to the white foam, streaky grime
 		let fade = skFbm( P * 9.0 );
 		let chip = smoothstep( 0.66, 0.74, skFbm( P * 55.0 + 2.0 ) );
@@ -302,6 +302,39 @@ export function createStallMaterial( assets ) {
 		alb = mix( chalky, vec3f( 0.78, 0.76, 0.7 ), chip ) * mix( 0.62, 1.0, smoothstep( 0.35, 0.7, streak ) );
 		rough = mix( 0.55, 0.85, fade );
 		nrm = skBump( P, N0, - chip * 0.0015 + fade * 0.0006 );
+	} else if ( L > -8.5 ) {
+		// Salt-grey wood stripped of bark. Across-grain distortion keeps the splits from
+		// circling the limb in perfectly straight bands; UV.x runs along its centre line.
+		let bend = skNoise( vec3f( uv.x * 4.0, uv.y * 3.0, 4.1 ) );
+		let bands = skNoise( vec3f( uv.x * 3.4, uv.y * 21.0 + bend * 2.7, 0.6 ) );
+		let grain = skNoise( vec3f( uv.x * 10.0, uv.y * 66.0 + bend * 5.4, 2.1 ) );
+		let fade = 1.0 - smoothstep( 0.2, 1.0, fwidth( uv.y ) * 21.0 );
+		let cracks = smoothstep( 0.55, 0.86, bands ) * fade;
+		alb = tint * ( 1.14 - 0.68 * cracks + ( grain - 0.5 ) * 0.35 * fade );
+		rough = 0.83;
+		nrm = skBump( P, N0, ( -0.0025 * cracks + 0.0007 * grain * fade ) );
+	} else if ( L > -9.5 ) {
+		// Crossed rush strips pass over and under alternate neighbours. UV is in metres.
+		let cell = uv * vec2f( 72.0, 46.0 );
+		let freq = max( fwidth( cell.x ), fwidth( cell.y ) );
+		let fade = 1.0 - smoothstep( 0.3, 1.0, freq );
+		let across = 1.0 - abs( fract( cell ) * 2.0 - 1.0 );
+		let bands = smoothstep( vec2f( 0.025 ), vec2f( 0.36 ), across );
+		let warp = fract( ( floor( cell.x ) + floor( cell.y ) ) * 0.5 ) < 0.25;
+		let crown = select( bands.y, bands.x, warp );
+		let strip = skHash( vec3f( select( floor( cell.y ), floor( cell.x ), warp ), 3.4, 6.1 ) );
+		alb = tint * ( 0.87 + fade * ( crown * 0.26 + strip * 0.24 - 0.29 ) );
+		rough = 0.82;
+		nrm = skBump( P, N0, crown * fade * 0.0014 );
+	} else {
+		// Dark flint breaks through a lighter weathered rind. Chalk and mineral grains
+		// vary at centimetre scale; the finer grit fades when it drops below a pixel.
+		let mottling = skFbm( P * 25.0 );
+		let fine = skNoise( P * 210.0 );
+		let fade = 1.0 - smoothstep( 0.35, 1.1, length( fwidth( P ) ) * 90.0 );
+		alb = tint * ( 0.64 + 0.66 * mottling + ( fine - 0.5 ) * 0.35 * fade );
+		rough = clamp( uv2.x + ( mottling - 0.5 ) * 0.24, 0.15, 0.97 );
+		nrm = skBump( P, N0, 0.0023 * mottling + 0.00065 * fine * fade );
 	}
 	s.albedo = alb;
 	s.roughness = rough;

@@ -14,6 +14,16 @@ function intersects(a,sa,b,sb){
  }
  return true;
 }
+function hutBedHeight(pose,size,floor){
+ // The rush mat's lowest fibres already clear the support by 5 mm.
+ const onPost=floor.postEnds?.some(post=>intersects(pose,size,post,[.14,0,.16]));
+ return floor.top+(onPost ? .020 : 0);
+}
+export function restoreHutBed(b,floor,size){
+ if(b.id==='B01'&&b.support==null&&Math.abs(b.x-floor.center.x)<floor.half.x&&Math.abs(b.z-floor.center.z)<floor.half.z){
+  b.y=Math.max(b.y,hutBedHeight(b,size,floor));
+ }
+}
 export function placement(def,pose,world,definitions){
  const {ground,objects,points,player,moving}=world;
  const span=def.id==='B25'?spanAt(pose):null;
@@ -24,7 +34,7 @@ export function placement(def,pose,world,definitions){
   .sort((a,b)=>b.y+definitions.get(b.id).size[1]-a.y-definitions.get(a.id).size[1])[0];
  const floor=def.id==='B01'&&world.hutFloor;
  const onFloor=floor&&intersects(pose,def.size,{...floor.center,yaw:0},[2*floor.half.x,0,2*floor.half.z]);
- const y=span?ground(x+Math.sin(yaw)*4,z+Math.cos(yaw)*4)-.16:support?support.y+definitions.get(support.id).size[1]:onFloor?floor.top:water?Math.max(base,-.15):base;
+ const y=span?ground(x+Math.sin(yaw)*4,z+Math.cos(yaw)*4)-.16:support?support.y+definitions.get(support.id).size[1]:onFloor?hutBedHeight(pose,def.size,floor):water?Math.max(base,-.15):base;
  let err='';
  const aa=axes(yaw);
  const heights=[-1,1].flatMap(i=>[-1,1].map(j=>ground(x+i*w*.48*aa[0][0]+j*d*.48*aa[1][0],z+i*w*.48*aa[0][1]+j*d*.48*aa[1][1])));

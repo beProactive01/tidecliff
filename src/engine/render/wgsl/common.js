@@ -85,6 +85,15 @@ fn ihash3( p: vec3i ) -> vec3u { return pcg3( bitcast<vec3u>( p ) ); }
 // Jimenez interleaved gradient noise at a pixel (0..1)
 fn interleavedGradientNoise( px: vec2f ) -> f32 { return fract( 52.9829189 * fract( dot( px, vec2f( 0.06711056, 0.00583715 ) ) ) ); }
 
+// Four complementary thresholds for screen-space cutout coverage. A fixed threshold
+// is retained for shadow passes and for display modes without temporal jitter.
+fn foliageCoverageOffset( pixel: vec2f, width: f32 ) -> f32 {
+	if ( all( frame.jitter == vec2f( 0.0 ) ) ) { return 0.0; }
+	let phase = f32( reverseBits( frame.frameIndex ) >> 30u ) / 4.0;
+	let noise = fract( interleavedGradientNoise( floor( pixel ) ) + phase );
+	return ( 2.0 * noise - 1.0 ) * width;
+}
+
 // i-th of n points of a Vogel disc (unit radius), rotated by phi
 fn vogelDiskSample( i: i32, n: i32, phi: f32 ) -> vec2f {
 	let r = sqrt( ( f32( i ) + 0.5 ) / f32( n ) );

@@ -18,20 +18,39 @@ export class Controls{
   this.touchUI();this.layoutTouch();
   this.options.frameMode??='balanced';
   this.applyFrameMode();
+  game.app.engine.onResize.push(()=>this.updateResolution());
   game.app.audio?.setMasterVolume(this.options.volume??.8);
   game.app.audio?.setMuted(this.options.muted??false);
  }
  applyFrameMode(){
-  const app=this.game.app,balanced=this.options.frameMode==='balanced';
+  const app=this.game.app,mode=this.options.frameMode;
   if(!app.post)return;
+  const low=mode==='low',native=mode==='native';
   app.post.aaMode='taa';
   app.post.motionBlur.shutter.value=0;
-  app.shadows.periods=balanced?[2,4,8]:[1,2,4];
-  const presetScale=balanced ? .85 : 1;
+  app.post.params.aoStrength.value=low?0:1;
+  app.post.underwaterLightShafts=!low;
+  if(app.haze)app.haze.shafts.value=low?0:1;
+  app.refraction.scale=low?.32:.50;
+  app.shadows.periods=low?[3,6,12]:native?[1,2,4]:[2,4,8];
+  app.shadows.setQuality(low?1024:2048,low?0:1);
+  const presetScale=low?.65:native?1:.85;
   const scale=app.qs.has('scale') ? Number(app.qs.get('scale'))||1 : presetScale;
   app.setRenderScale(scale);
+  if(low&&app.clouds)app.clouds.resolutionScale=Math.min(app.post.scale,.48);
+  if(app.engine.nativePixels!==native){
+   app.engine.nativePixels=native;
+   app.engine.resize();
+  }
+  this.updateResolution();
   app.post.taau._needsRestart=true;
   for(const cascade of app.shadows.cascades)cascade.dirty=true;
+ }
+ updateResolution(){
+  if(!this.resolution?.isConnected)return;
+  const {engine,post}=this.game.app,{width,height}=engine;
+  const internal=Math.max(1,Math.round(width*post.scale))+' × '+Math.max(1,Math.round(height*post.scale));
+  this.resolution.textContent='渲染 '+internal+' · 输出 '+width+' × '+height;
  }
  event(code,down){const e=new KeyboardEvent(down?'keydown':'keyup',{code,key:code.startsWith('Key')?code.slice(3).toLowerCase():code,bubbles:true,cancelable:true});e.tcMapped=true;window.dispatchEvent(e);}
  tap(code){this.event(code,true);this.event(code,false);}
@@ -78,7 +97,7 @@ export class Controls{
   if(this.options.toggleSprint){if(g.app.input.hit('ShiftLeft'))this.sprintToggle=!this.sprintToggle;if(this.sprintToggle)g.app.input.keys.add('ShiftRight');else g.app.input.keys.delete('ShiftRight');}
  }
  settings(box){
-  const g=this.game,a=g.app,o=this.options;
+  const g=this.game,o=this.options;
   const title=document.createElement('h2');title.textContent='设置';box.append(title);
   const row=(name,control,detail)=>{
    const label=document.createElement('label');label.className='tc-setting-row';
@@ -88,17 +107,14 @@ export class Controls{
    box.append(label);
   };
   const quality=document.createElement('select');
+  quality.add(new Option('低配（65%）','low'));
   quality.add(new Option('流畅（85%）','balanced'));
-  quality.add(new Option('精细（100%）','native'));
+  quality.add(new Option('精细（屏幕原生）','native'));
   quality.value=o.frameMode;
-  const resolution=document.createElement('small');
-  const refresh=()=>{
-   const scale=a.settings.renderScale;
-   resolution.textContent='渲染分辨率 '+Math.round(a.engine.width*scale)+' × '+Math.round(a.engine.height*scale);
-  };
-  refresh();
-  quality.onchange=()=>{o.frameMode=quality.value;this.applyFrameMode();refresh();g.save();};
+  const resolution=this.resolution=document.createElement('small');
+  quality.onchange=()=>{o.frameMode=quality.value;this.applyFrameMode();g.save();};
   row('画质',quality,resolution);
+  this.updateResolution();
 
   const volume=document.createElement('input');volume.type='range';volume.min=0;volume.max=100;volume.step=1;
   volume.value=Math.round((o.volume??.8)*100);

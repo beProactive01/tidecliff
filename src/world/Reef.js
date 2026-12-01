@@ -1,3 +1,6 @@
+import {inCoralCanyonLane} from '../expedition/CoralCanyon.js';
+import {inSunkenReefChannel} from '../expedition/SunkenReef.js';
+import {gardenGeometry} from './reef/AbyssalLife.js';
 import { plantIslandReefs } from '../expedition/IslandReefs.js';
 import * as THREE from '../engine/index.js';
 import { WORLD } from './WorldLayout.js';
@@ -62,21 +65,21 @@ const MODELS = {
 	lobes: { gen: Geo.createLobes, variants: 1, shadow: true },
 	pillars: { gen: Geo.createPillars, variants: 1, shadow: true },
 	elkhorn: { gen: Geo.createElkhorn, variants: 2, shadow: true },
-	staghorn: { gen: Geo.createStaghorn, variants: 2 },
+	staghorn: { gen: (r,l)=>gardenGeometry('branch',l,Math.floor(r()*99)), variants: 2 },
 	fingers: { gen: Geo.createFingers, variants: 1 },
 	blades: { gen: Geo.createBlades, variants: 1, lods: 2 },
 	plates: { gen: Geo.createPlates, variants: 1, shadow: true },
 	rod: { gen: Geo.createSeaRod, variants: 2 },
 	whip: { gen: Geo.createWhips, variants: 1 },
-	barrel: { gen: Geo.createBarrel, variants: 1, shadow: true },
-	tubes: { gen: ( r, l ) => Geo.createTubes( r, l, false ), variants: 1 },
-	vase: { gen: ( r, l ) => Geo.createTubes( r, l, true ), variants: 1 },
+	barrel: { gen: (r,l)=>gardenGeometry('barrel',l), variants: 1, shadow: true },
+	tubes: { gen: (r,l)=>gardenGeometry('tubes',l), variants: 1 },
+	vase: { gen: (r,l)=>gardenGeometry('vase',l), variants: 1 },
 	rope: { gen: Geo.createRopes, variants: 1 },
 	urchin: { gen: Geo.createUrchin, variants: 1, lods: 2 },
 	anemone: { gen: Geo.createAnemone, variants: 1, lods: 2 },
 	rubble: { gen: Geo.createRubble, variants: 1 },
-	grass: { gen: Geo.createSeagrass, variants: 1, lods: 2 },
-	fan: { gen: Geo.createSeaFan, variants: 2, soft: true },
+	grass: { gen: (r,l)=>gardenGeometry('ribbon',l,Math.floor(r()*99)), variants: 1, lods: 2 },
+	fan: { gen: (r,l)=>gardenGeometry('fan',l,Math.floor(r()*99)), variants: 2 },
 	plume: { gen: Geo.createSeaPlume, variants: 2, soft: true },
 	// the deeper slope and wall
 	lettuce: { gen: Geo.createLettuce, variants: 2 },
@@ -99,6 +102,12 @@ const MODELS = {
 	scroll: { gen: scrollColony, variants: 2, shadow: true },
 	lattice: { gen: latticeFan, variants: 2 },
 	terrace: { gen: terrace, variants: 2, shadow: true },
+	gardenCarpet: {gen:(r,l)=>gardenGeometry('carpet',l,Math.floor(r()*99)),variants:2},
+	gardenFrond: {gen:(r,l)=>gardenGeometry('frond',l,Math.floor(r()*99)),variants:2},
+	gardenBowl: { gen: (r,l)=>gardenGeometry('bowl',l), variants: 1 },
+	kelp: { gen: Geo.createKelpColumn, variants: 3 },
+	reefBed: { gen: Geo.createReefBed, variants: 4, shadow: true },
+	reefShingle: { gen: Geo.createReefShingle, variants: 3, lods: 2 },
 };
 
 // Organism types.
@@ -111,6 +120,33 @@ const MODELS = {
 //  c1, c2: colour palettes (sRGB albedo; the water column takes away the reds); warm: shift of the
 //  palette toward the red-brown pigments of living tissue (default 0.5)
 const TYPES = {
+	reefBed: { model: 'reefBed', surface: SURFACE.bedding, scale: [.95,1.12], sy: [.85,1.21], sxz: [.86,1.20], lod: [5,13,80],
+		solid: true, align: .10, sink: .20, warm: .15, c1: [0x737874,0x747264,0x7e807c,0x686f69], c2: [0xb18e9d,0x9f9097,0xa896a3] },
+	reefShingle: { model: 'reefShingle', surface: SURFACE.bedding, scale: [.78,1.02], sy: [.77,1.17], sxz: [.89,1.13], lod: [6,35],
+		align: .9, sink: .09, warm: .18, c1: [0x927f6b,0x826b62,0x8a8781], c2: [0xb59d9c,0xa68d9e] },
+	ribCoral: { model: 'staghorn', surface: SURFACE.ribCoral, scale: [.68,1.03], sy: [.87,1.18], sxz: [.83,1.15], lod: [7,17,96],
+		align: .52, sink: .05, warm: .08, c1: [0xb96f78,0xa85677,0xd48c65,0xc4737d], c2: [0xf1b9cb,0xffcfa0,0xd3a3db] },
+	ribFan: { model: 'fan', surface: SURFACE.ribFan, flex: .35, scale: [.69,1.36], sy: [.9,1.2], sxz: [.8,1.16], lod: [5,19,100],
+		align: .38, sink: .04, warm: .12, c1: [0x995c98,0xb173a2,0xa36778,0xd09958], c2: [0xe1b0bc,0x9f6da3,0xc4bc93] },
+	canyonFans: { model:'fan', surface:SURFACE.ribFan, flex:.31, warm:.06, scale:[.89,1.25], sy:[.91,1.18],
+		sxz:[.84,1.16], lod:[5,16,80], align:.38, sink:.045, fluorescent:true,
+		c1:[0xc1369b,0xcc4296,0xaf3dbd], c2:[0xfa9be6,0xe684fc,0xf6a8dc] },
+	canyonChalices: { model:'chalice', surface:SURFACE.scroll, warm:0, scale:[.82,1.20], sy:[.84,1.08],
+		sxz:[.86,1.14], lod:[5,15,76], align:.46, sink:.045, fluorescent:true,
+		c1:[0xf09025,0xed9b20,0xf4ad37], c2:[0xffdb73,0xffd677,0xffcd65] },
+	canyonRedBranches: { model:'staghorn', surface:SURFACE.ribCoral, warm:0, scale:[.73,1.12], sy:[.84,1.17],
+		sxz:[.85,1.15], lod:[6,17,92], align:.47, sink:.05, fluorescent:true,
+		c1:[0xf45439,0xe84a51,0xf46d48], c2:[0xffaf8f,0xfda6a0,0xffc08a] },
+	canyonBlueBranches: { model:'corymbose', surface:SURFACE.acropora, warm:0, scale:[.8,1.23], sy:[.85,1.12],
+		sxz:[.86,1.15], lod:[6,18,89], align:.36, sink:.045, fluorescent:true,
+		c1:[0x3caaa2,0x337fc3,0x566bc8], c2:[0xa2ecbb,0x96e7e3,0xa6bbfc] },
+	bankedKelp: { model: 'kelp', surface: SURFACE.kelp, maxTop: -1.22, flex: .86, warm: 0, scale: [.92,1.13], sy: [.92,1.09], sxz: [.84,1.10],
+		lod: [3.4,7.3,23], align: 0, sink: .026, footprint:.20, c1:[0x918040,0x787c44,0x9f8d55], c2:[0xd0b570,0xc8bb7d] },
+	gardenCarpet: { model:'gardenCarpet', surface:SURFACE.grass, flex:.32, scale:[.55,.95], sy:[.9,1.04], sxz:[.9,1.1], lod:[5,18,80], align:.45, sink:.04, c1:[0x904269,0x82495f], c2:[0xae8278] },
+	gardenFrond: { model:'gardenFrond', surface:SURFACE.grass, flex:.52, scale:[.55,.95], sy:[.9,1.04], sxz:[.9,1.1], lod:[5,18,80], align:.45, sink:.04, c1:[0x596243,0x786350], c2:[0xae8278] },
+	gardenBowl: { model:'gardenBowl', surface:SURFACE.sponge, scale:[.55,.95], sy:[.9,1.04], sxz:[.9,1.1], lod:[5,18,80], align:.45, sink:.04, c1:[0x976e71,0xb28669], c2:[0xae8278] },
+	kelp: { model: 'kelp', surface: SURFACE.kelp, maxTop: -1.1, flex: .82, warm: 0, scale: [ .80, 1.14 ], sy: [ .90, 1.08 ], sxz: [ .90, 1.13 ], lod: [ 3.4, 7.3, 23 ], align: 0, sink: .01,
+		c1: [ 0x907631, 0x7f792d, 0x9a7436 ], c2: [ 0xcfac57, 0xc5a454, 0xb6ad58 ] },
 	chalice: { model:'chalice', surface:SURFACE.scroll, warm:.06, scale:[1.18,1.72], sy:[.9,1.15], sxz:[.9,1.18], lod:[7,18,85], align:.40, sink:.045,
   c1:[0x987b52,0x995e62,0x618b84],c2:[0xe8bc80,0xe0a993,0xaad1a0] },
  corymbose: { model: 'corymbose', surface: SURFACE.acropora, warm: 0, scale: [.72,1.45], sy: [.85,1.13], sxz: [.85,1.2], lod: [7,21,105], align:.35, sink:.035,
@@ -171,7 +207,7 @@ const TYPES = {
 		c1: [ 0xa09484 ], c2: [ 0xb07a92, 0xbc8aa2, 0x969460 ] },
 	grass: { warm: 0, model: 'grass', surface: SURFACE.grass, flex: 0.6, scale: [ 0.8, 1.3 ], sy: [ 0.8, 1.2 ], sxz: [ 0.9, 1.1 ], lod: [ 6, 20, 70 ], align: 0.0, sink: 0.0,
 		c1: [ 0x4c662c, 0x5a7032, 0x42582a, 0x52662e ], c2: [ 0x86784a ] },
-	fan: { warm: 0, model: 'fan', surface: SURFACE.fan, flex: 0.38, scale: [ 0.4, 1.2 ], sy: [ 0.85, 1.15 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 18, 130 ], align: 0.1, sink: 0.01, fan: true,
+	fan: { warm: 0, model: 'fan', surface: SURFACE.gorgonian, flex: 0.38, scale: [ 0.4, 1.2 ], sy: [ 0.85, 1.15 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 18, 130 ], align: 0.1, sink: 0.01, fan: true,
 		c1: [ 0x7a4a80, 0x8a5890, 0x6a3a62, 0x9a6a92, 0xa89458, 0x8a7a48 ], c2: [ 0x5e2e60, 0x6e3e70, 0x7a6a40 ] },
 	plume: { warm: 0, model: 'plume', surface: SURFACE.plume, flex: 0.55, scale: [ 0.65, 1.6 ], sy: [ 0.85, 1.2 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 18, 110 ], align: 0.1, sink: 0.01,
 		c1: [ 0x8a8a48, 0x7a7a40, 0x9a8a50, 0x8a7448, 0x6e3e6e, 0x7a4a62 ], c2: [ 0xaaa060, 0x9a7a60 ] },
@@ -191,7 +227,7 @@ const TYPES = {
 	// the big barrels of the deep slope
 	barrelDeep: { warp: 0.06, model: 'barrel', surface: SURFACE.sponge, scale: [ 1.2, 2.3 ], sy: [ 0.85, 1.25 ], sxz: [ 0.9, 1.1 ], lod: [ 5, 18, 250 ], solid: true, align: 0.25, sink: 0.04,
 		c1: [ 0x8c5040, 0x9a6050, 0x7c5448, 0x8a6258, 0x946a58 ], c2: [ 0x60342a ] },
-	fanDeep: { warm: 0, model: 'fan', surface: SURFACE.fan, flex: 0.22, scale: [ 0.9, 1.7 ], sy: [ 0.85, 1.15 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 18, 160 ], align: 0.2, sink: 0.01, fan: true,
+	fanDeep: { warm: 0, model: 'fan', surface: SURFACE.gorgonian, flex: 0.22, scale: [ 0.9, 1.7 ], sy: [ 0.85, 1.15 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 18, 160 ], align: 0.2, sink: 0.01, fan: true,
 		c1: [ 0x7a4a80, 0x8a5890, 0x9a6a92, 0xa89458, 0xb09a5a, 0x9a4a60 ], c2: [ 0x5e2e60, 0x6e3e70, 0x7a6a40 ] },
 	// plants: seagrass meadow patches (2 m across), calcareous green algae, Sargassum tufts
 	meadow: { warm: 0, model: 'meadow', surface: SURFACE.grass, flex: 0.55, scale: [ 0.85, 1.2 ], sy: [ 0.75, 1.2 ], sxz: [ 0.85, 1.15 ], lod: [ 5, 13, 30 ], align: 0.8, sink: 0.0,
@@ -303,6 +339,7 @@ export class Reef {
 			parent: this.group, terrain, center: this.center, radius: this.radius + 10,
 			floorAt: ( x, z ) => this.floorHeightAt( x, z ),
 			anchors: this.anchors,
+			coralGardens: this.coralGardens,
 			shoreField, // keeps the bay fish out of the breakers
 		} );
 
@@ -613,6 +650,7 @@ export class Reef {
 	// Places one instance of `name` at x, z; returns true when placed.
 	place( name, x, z, rng, { layer = 1, allow = 0.25, onGround = false, size = 1 } = {} ) {
 
+		if ( name !== 'reefShingle' && (inSunkenReefChannel(x,z,.26) || inCoralCanyonLane(x,z,.16)) ) return false;
 		const t = TYPES[ name ];
 		const models = this.models[ t.model ];
 		const model = models[ Math.floor( rng() * models.length ) ];
@@ -620,7 +658,7 @@ export class Reef {
 		const sxz = t.sxz[ 0 ] + ( t.sxz[ 1 ] - t.sxz[ 0 ] ) * rng();
 		let sy = t.sy[ 0 ] + ( t.sy[ 1 ] - t.sy[ 0 ] ) * rng();
 		let s = s0 * size;
-		const foot = model.radius * s * 0.8;
+		const foot = model.radius * s * (t.footprint ?? 0.8);
 		if ( this.occupied( layer, x, z, foot, allow ) ) return false;
 
 		// settle on the seabed or on the structures below
@@ -646,11 +684,12 @@ export class Reef {
 		_q.multiply( _q2 );
 
 		// keep below MAX_TOP: massive forms spread, others shrink
+		const maxTop = t.maxTop ?? MAX_TOP;
 		const tilt = _v.y;
 		let top = base + model.top * s * sy * tilt - t.sink * model.top * s * sy;
-		if ( top > MAX_TOP && ! t.emerge ) {
+		if ( top > maxTop && ! t.emerge ) {
 
-			const room = MAX_TOP - base + t.sink * model.top * s * sy;
+			const room = maxTop - base + t.sink * model.top * s * sy;
 			const need = model.top * s * sy * tilt;
 			let f = room / need;
 			if ( t.flat && sy * f >= t.sy[ 0 ] * t.flat ) sy *= f;
@@ -669,7 +708,7 @@ export class Reef {
 
 			if ( s < s0 * 0.4 || s < t.scale[ 0 ] * 0.4 ) return false;
 			top = base + model.top * s * sy * tilt - t.sink * model.top * s * sy;
-			if ( top > MAX_TOP + 0.01 ) return false;
+			if ( top > maxTop + 0.01 ) return false;
 
 		}
 
@@ -1184,7 +1223,7 @@ export class Reef {
 				d[ i * 16 + 8 ] = it.c1;
 				d[ i * 16 + 9 ] = it.c2;
 				d[ i * 16 + 10 ] = it.range + it.seed; // draw distance (integer m) + seed
-				d[ i * 16 + 11 ] = t.surface;
+				d[ i * 16 + 11 ] = t.surface + ( t.fluorescent ? .25 : 0 );
 				d[ i * 16 + 12 ] = it.sx;
 				d[ i * 16 + 13 ] = it.sy;
 				d[ i * 16 + 14 ] = it.sz;

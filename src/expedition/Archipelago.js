@@ -1,3 +1,6 @@
+import {shapeCoastalReefGardens} from './CoastalReefGardens.js';
+import {cutCoralCanyon} from './CoralCanyon.js';
+import {cutSunkenReef} from './SunkenReef.js';
 import {layFoundations} from './Foundations.js';
 import {cutCrossings} from './Crossings.js';
 import {excavate} from './Vaults.js';
@@ -7,13 +10,20 @@ export const islands = [
  ['pine','松脊岛',1240,-650,324.3,94],['reef','南礁岛',65,1680,324.3,78],['cape','黑岬岛',-1150,-780,324.3,125],
  ['west','长风岛',-1015,885,324.3*Math.sqrt(8),238],['east','雾岭岛',1110,940,324.3*Math.sqrt(5),185]
 ].map(([id,name,x,z,r,height],i)=>({id,name,x,z,r,height,angle:i*1.43,extent:id==='first'?170:r*1.22,beach:Math.min(14,r*.19)}));
+// Hidden coves cut into the coast away from every dock and route site: [island, angle from the centre (rad), half-width (rad), depth (m)].
+export const COVES=[['mangrove',-1.9,.26,46],['pine',-.85,.22,60],['reef',2.45,.24,55],['cape',-1.55,.24,58]];
+// Sea stacks rising from the shelf off the windward cliffs: [x, z, radius, peak height above the sea].
+export const STACKS=[[-1350,-1053,13,24],[-1318,-1076,9,15],[1071,-282,12,21],[976,-323,7,11],[-78,1371,11,19],[-58,1349,6,9]];
+const angleDelta=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+const bump=(u,v,cu,cv,s)=>Math.exp(-((u-cu)**2+(v-cv)**2)/(2*s*s));
 export function coast(a,x,z) {
  const dx=x-a.x,dz=z-a.z,t=Math.atan2(dz,dx)-a.angle;
  const cove=a.id==='first'?7*Math.exp(-((dx-1)**2/200))*Math.max(0,dz/a.r):0;
+ let bays=0;for(const [id,angle,width,depth] of COVES)if(id===a.id)bays+=depth*Math.exp(-((angleDelta(Math.atan2(dz,dx),angle)/width)**2));
  // The headland grows west of the original anchorage; the eastern tide staff and south reef share their original shoreline.
  const radius=Math.hypot(dx,dz);
  const headland=a.id==='first'&&radius>0?94*Math.max(0,(-dx-.22*dz)/radius)**2:0;
- return headland+a.r*(1+.095*Math.cos(t*3)+.062*Math.sin(t*5)+.034*Math.cos(t*8))-radius-cove;
+ return headland+a.r*(1+.095*Math.cos(t*3)+.062*Math.sin(t*5)+.034*Math.cos(t*8))-radius-cove-bays;
 }
 export function islandAt(x,z,padding=0) {
  for(const a of islands) if(Math.abs(x-a.x)<a.extent+padding && Math.abs(z-a.z)<a.extent+padding && coast(a,x,z)>-padding) return a;
@@ -22,10 +32,13 @@ const clamp=v=>Math.max(0,Math.min(1,v));
 export function islandHeight(a,x,z,d=coast(a,x,z)) {
  if(d<=0){
   const base=d*.34-d*d*.0016;
-  if(d> -3||d< -55)return Math.max(-70,base);
-  const shelf=Math.sin(Math.PI*(-d-3)/52)**2;
+  // A turquoise lagoon on the south-west shelf of the reef island: a sand floor about two metres down inside its COVES bay.
+  let lagoon=0;
+  if(a.id==='reef'){const c=v=>Math.max(0,Math.min(1,v));lagoon=Math.exp(-((angleDelta(Math.atan2(z-a.z,x-a.x),2.45)/.33)**2))*c((d+70)/15)*c((-d-6)/6);}
+  const shelf=Math.sin(Math.PI*Math.max(0,Math.min(52,-d-3))/52)**2;
   const rim=.5+.5*Math.cos(x*.12+Math.sin(z*.094)*2+a.angle);
-  return Math.max(-70,base+shelf*(rim*3.8+.65*Math.sin(z*.51+x*.37)));
+  const deep=(d> -3||d< -55)?Math.max(-70,base):Math.max(-70,base+shelf*(rim*3.8+.65*Math.sin(z*.51+x*.37)));
+  return lagoon>.02?deep+lagoon*((-2.4+.4*Math.sin(x*.21)*Math.cos(z*.17))-deep):deep;
  }
  const u=(x-a.x)/a.r, v=(z-a.z)/a.r, t=clamp((d-a.beach)/(.78*a.r));
  const ridge= .63+.26*Math.sin(7*u+2*Math.sin(3*v)+a.angle)*Math.cos(4*v)+.13*Math.sin(15*v+3*u);
@@ -53,6 +66,21 @@ export function islandHeight(a,x,z,d=coast(a,x,z)) {
   // Narrow retaining banks separate the abandoned salt beds.
   const terrace=Math.floor(h/1.24)*1.24;
   h+=(terrace-h)*.65*clamp(t*4);
+ }
+ if(t>0&&a.id==='pine'){
+  // A rock garden of volcanic pinnacles on the northern plateau and the south-east spur, clear of the cable and rain-gauge sites.
+  const apron=clamp((t-.3)/.25);
+  h+=apron*(30*bump(u,v,-.15,-.72,.045)+24*bump(u,v,.04,-.66,.035)+18*bump(u,v,-.32,-.62,.04)+26*bump(u,v,.62,.55,.05)+17*bump(u,v,.72,.40,.035)+21*bump(u,v,-.55,.62,.045));
+ }
+ if(t>0&&a.id==='cape'){
+  // The western interior rises in broad mesa steps; the eastern shore, where the machinery sits, keeps its slopes.
+  const west=clamp(-u/.35)*clamp((t-.35)/.25),step=9,layer=Math.floor(h/step),within=h/step-layer;
+  h+=west*((layer+within*within*(3-2*within))*step-h)*.7;
+ }
+ if(t>0&&a.id==='mangrove'){
+  // A tidal creek winds through the mangrove flat; its bed sits a little over a metre below the banks.
+  const run=v-.15*Math.sin(6*u+1.2);
+  h-=2.4*clamp((t-.08)/.2)*Math.exp(-(run*run)/.0045);
  }
  if(a.id==='first'&&x< -43){
   const west=clamp((-x-43)/34)*t;
@@ -113,5 +141,20 @@ export function growArchipelago(t) {
     t.scarp[k]=Math.round(255*behind*clamp(steep-.75));t.gully[k]=0;
    }
  }
+ for(const [sx,sz,r,peak] of STACKS){
+  // Each stack is a steep cone from the shelf; sand only skirts the waterline.
+  const reach=Math.ceil(r*1.6+2);
+  for(let j=Math.max(0,Math.floor(sz-reach-o));j<Math.min(n,sz+reach-o);j++)
+   for(let i=Math.max(0,Math.floor(sx-reach-o));i<Math.min(n,sx+reach-o);i++){
+    const x=o+i+.5,z=o+j+.5,k=j*n+i,d=Math.hypot(x-sx,z-sz);
+    if(d>r*1.6)continue;
+    const h=peak*Math.exp(-3*(d/(r*1.3))**2)-1.6;
+    if(h<=H[k])continue;
+    H[k]=h;t.sand[k]=h<1.2?255:0;t.rock[k]=h<1.2?0:1;t.scarp[k]=0;t.gully[k]=0;
+   }
+ }
  layFoundations(t);cutCrossings(t);excavate(t);
+ cutSunkenReef(t);
+ shapeCoastalReefGardens(t);
+ cutCoralCanyon(t);
 }

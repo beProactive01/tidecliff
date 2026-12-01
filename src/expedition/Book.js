@@ -3,7 +3,7 @@ import {ExpeditionHUD} from './ExpeditionHUD.js';
 import {fieldJournal} from './CoastalSurvey.js';
 import {icon} from '../ui/icons.js';
 import {chapters,route} from './Route.js';
-import {pieces,recipeList,names,stations} from './Voyage.js';
+import {pieces,recipeList,names,stations,format} from './Voyage.js';
 import {openChart} from './Chart.js';
 import './book.css';
 function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -81,15 +81,17 @@ export class Book{
    this.body.prepend(fieldImage('hut','','tc-field-cover'));
    this.body.append(el('p','已解锁 '+pieces.filter(p=>p.tier<=s.tier).length+' / '+pieces.length+' 张图纸','tc-meta'));
   }
-  const groups={'全部':null,'居住照明':['B01','B02','B04','B06','B07','B08','B33','B35','B37','B38'],'结构':['B03','B10','B11','B12','B13','B14','B15','B16','B17','B18','B19'],'交通':['B24','B25','B26','B27','B28','B29','B30','B31','B32','B39'],'加工储藏':['B05','B09','B20','B21','B22','B23','B34','B36']};
+  const groups={'全部':null,'居住照明':['B01','B02','B04','B06','B07','B08','B33','B35','B37','B38'],'结构':['B03','B10','B11','B12','B13','B14','B15','B16','B17','B18','B19'],'交通':['B24','B25','B26','B27','B28','B29','B30','B31','B32','B39'],'加工储藏':['B05','B09','B20','B21','B22','B23','B34','B36','B40']};
   if(tab==='建造'){const bar=el('div',null,'tc-filters');for(const name of Object.keys(groups)){const choice=this.btn(name,()=>{this.filter=name;this.open(tab);});choice.classList.toggle('active',name===(this.filter||'全部'));bar.append(choice);}this.body.append(bar);}
   const grid=el('div',null,'tc-recipes');this.body.append(grid);
-  for(const r of building?pieces.slice().sort((a,b)=>a.tier-b.tier):recipeList){
+  for(const plan of building?pieces.slice().sort((a,b)=>a.tier-b.tier):recipeList){
+   const r=building?plan:s.recipeFor(plan);
    if(tab==='建造'&&groups[this.filter]&&!groups[this.filter].includes(r.id))continue;
    const locked=r.tier>s.tier;
    if(!building&&locked)continue;
    const b=this.btn('',()=>{
-    if(tab==='建造'){if(!s.enough(r.cost)){this.feedback(s.require(r.cost));return;}g.moving=null;g.plan=r;g.rotation=g.app.player.yaw;this.close();return;}
+    if(!s.enough(r.cost)||r.id==='R07'&&!s.bag.clay_bowl){this.shortage(tab,r);return;}
+    if(tab==='建造'){g.moving=null;g.plan=r;g.rotation=g.app.player.yaw;this.close();return;}
     const before=s.bag[r.out]||0,msg=s.craft(r,g.at());
     if(guide?.recipe===r.id&&s.bag[r.out]>before)this.close();else this.open(tab);
     this.feedback(msg);g.save();
@@ -97,8 +99,7 @@ export class Book{
    b.dataset[(tab==='制作'?'recipe':'piece')]=r.id;
    b.append(el('strong',r.name||names[r.out]+' ×'+r.n));
    const needs=el('small',null,'tc-recipe-needs');
-   const cost=!building&&r.id==='R09'&&!s.bag.fish_raw&&s.bag.meat?{meat:1}:r.cost;
-   for(const [item,required] of Object.entries(cost||{})){
+   for(const [item,required] of Object.entries(r.cost||{})){
     const have=s.bag[item]||0;
     needs.append(el('span',(names[item]||item)+' '+have+'/'+required,have<required?'tc-missing':''));
    }
@@ -114,6 +115,41 @@ export class Book{
    if(guide?.recipe===r.id||guide?.piece===r.id)b.classList.add('tc-guide-choice');
    grid.append(b);
   }
+ }
+ focusPlan(tab,id){
+  this.open(tab);
+  const card=this.body.querySelector(tab==='制作'?'[data-recipe="'+id+'"]':'[data-piece="'+id+'"]');
+  card?.focus({preventScroll:true});card?.scrollIntoView({block:'nearest'});
+ }
+ shortage(tab,r){
+  const g=this.game,s=g.state;
+  const missing=Object.entries(r.cost).filter(([id,n])=>(s.bag[id]||0)<n);
+  if(r.id==='R07'&&!s.bag.clay_bowl)missing.push(['clay_bowl',1]);
+  this.open(tab,body=>{
+   body.append(el('h2',r.name||names[r.out]),el('p','还需准备','tc-meta'));
+   for(const [id,n] of missing){
+    const group=el('section'),needed=n-(s.bag[id]||0);
+    group.append(el('h3',names[id]+' ×'+needed+(id==='clay_bowl'&&r.id==='R07'?'（用后保留）':'')));
+    const site=s.sourceFor(id,g.resourceSites,g.app.player.position);
+    if(site){
+     const d=Math.round(Math.hypot(site.x-g.app.player.position.x,site.z-g.app.player.position.z));
+     const state=s.resourceStatus(site)||'可采';
+     const locate=this.btn('海图 · '+site.name+' · '+d+' 米 · '+state,()=>{
+      this.recipeMap={site,item:id,tab,plan:r};this.open('海图');
+     });
+     group.append(locate);
+    }
+    const recipes=recipeList.filter(other=>other.id!==r.id&&other.tier<=s.tier).map(other=>s.recipeFor(other)).filter(other=>other.out===id);
+    for(const other of recipes)group.append(this.btn(stations[other.at]+'制作 · '+format(other.cost),()=>this.focusPlan('制作',other.id)));
+    if(id==='fish_raw'){
+     if(g.app.game.state.inventory.length)group.append(this.btn('去行囊处理渔获',()=>{this.packGroup='渔获';this.open('行囊');}));
+     else group.append(el('p','钓到鱼后，可在行囊里处理成生鱼肉。','tc-meta'));
+     if(r.id==='R14')group.append(el('p','腐坏的食物也能用来做鱼饵。','tc-meta'));
+    }else if(!site&&!recipes.length)group.append(el('p','已探索的海图上还没有这份材料的来源。','tc-meta'));
+    body.append(group);
+   }
+   body.append(this.btn('返回'+tab,()=>this.focusPlan(tab,r.id)));
+  });
  }
  journal(){
   const g=this.game,s=g.state;

@@ -54,6 +54,17 @@ export class SunShadows {
 
 	}
 
+	setQuality( size, pcssCascades ) {
+
+		ShadowUniforms.fields.pcssCascades.value = pcssCascades;
+		if ( size === this.size ) return;
+		this.size = size;
+		this.texture.resize( size, size );
+		ShadowUniforms.fields.mapSize.value = size;
+		for ( const cascade of this.cascades ) cascade.dirty = true;
+
+	}
+
 	// seam blend band (m) at view distance d (SoftCSMShadowNode: max( 0.25 e^2, 0.25 e ) of the normalized
 	// break e, times the shadow distance): 2.5 m at the 10 m seam, 15 m at 60 m, 100 m fade-out at 400 m
 	_margin( d ) {

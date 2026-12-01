@@ -2,17 +2,67 @@ import {apparatus,operationFor,saltWaterLevel,turnDial} from '../src/expedition/
 import assert from 'node:assert/strict';
 import {Voyage, pieces, recipeList} from '../src/expedition/Voyage.js';
 import {openingStep} from '../src/expedition/Opening.js';
-import {sites,route,resources} from '../src/expedition/Route.js';
+import {sites,route,resources,firstPier} from '../src/expedition/Route.js';
 import {TerrainData} from '../src/world/TerrainData.js';
 import {islands} from '../src/expedition/Archipelago.js';
+import {inSunkenReefChannel,sunkenReefPoint} from '../src/expedition/SunkenReef.js';
 import {advancePilotage,pilotageStops,reefCorrection} from '../src/expedition/Pilotage.js';
 import {landings} from '../src/expedition/Trails.js';
 const terrain=new TerrainData();
+// The wreck-side channel opens at both ends and the parallel rock benches
+// rise on each side without shifting the site or turning the slot into dry land.
+{
+ for(const s of [9,16,24,33,40]){
+  const [x,z]=sunkenReefPoint(s);
+  assert(inSunkenReefChannel(x,z)&&terrain.heightAt(x,z)<-5);
+  assert(!inSunkenReefChannel(...sunkenReefPoint(s,5)));
+ }
+ for(const s of [9,16,24,33]){
+  const h=terrain.heightAt(...sunkenReefPoint(s));
+  const banks=[-7,7].map(side=>terrain.heightAt(...sunkenReefPoint(s,side)));
+  assert(banks.every(height=>height>h+.9&&height<-.8), 'both reef banks rise above the sand channel');
+ }
+ assert(!inSunkenReefChannel(-29,2025));
+ assert(!inSunkenReefChannel(...sunkenReefPoint(54)));
+ const seabed=terrain.sunkenReefMesh;
+ assert(seabed.nv>20000&&seabed.ni%3===0);
+ assert(seabed.idx.every(i=>i<seabed.nv)&&seabed.pos.every(Number.isFinite));
+}
+
+// A shortage can lead back to a surveyed source, including after loading an old save.
+{
+ const player={x:-6,z:528},s=new Voyage(),rope=recipeList.find(r=>r.id==='R02');
+ assert.equal(s.sourceFor('plant_fiber',resources,player),null);
+ s.survey(player.x,player.z);
+ const drift=s.sourceFor('plant_fiber',resources,player);assert.equal(drift.id,'first-drift');
+ s.gather(drift);assert.notEqual(s.sourceFor('plant_fiber',resources,player).id,drift.id);
+ assert.match(s.craft(rope,[]),/^制成/);assert.equal(s.bag.rope,1);
+ const seam={id:'probe',x:player.x,z:player.z,tool:'stone_pick',gift:{copper_ore:4}};
+ const near={...seam,id:'tide-probe',tool:undefined,tide:'low',x:player.x+1};
+ s.bag.stone_pick=1;s.wear={stone_pick:16};s.clock=360;
+ assert.equal(s.sourceFor('copper_ore',[seam,near],player).id,near.id);
+ s.clock=720;s.wear.stone_pick=0;assert.equal(s.sourceFor('copper_ore',[seam,near],player).id,seam.id);
+ s.harvest={[seam.id]:{spent:true}};assert.equal(s.sourceFor('copper_ore',[seam],player),null);
+ const saved=new Voyage(JSON.parse(JSON.stringify(s)));assert.equal(saved.sourceFor('copper_ore',[seam,near],player).id,near.id);
+ const cook=recipeList.find(r=>r.id==='R09'),bait=recipeList.find(r=>r.id==='R14');
+ saved.tier=1;saved.transfer({meat:1,spoiled_food:1,salt:2});
+ assert.equal(saved.recipeFor(cook).out,'roast_meat');assert.match(saved.craft(cook,['fire']),/烤肉/);
+ saved.transfer({fish_raw:1});
+ assert.deepEqual(saved.recipeFor(bait).cost,{spoiled_food:1,salt:1});assert.match(saved.craft(bait,[]),/^制成/);
+ assert.equal(saved.bag.fish_raw,1);assert.equal(saved.bag.spoiled_food,0);
+ assert.equal(saved.recipeFor(cook),cook);assert.equal(saved.recipeFor(bait),bait);
+ assert.match(saved.craft(bait,[]),/^制成/);assert.equal(saved.bag.fish_raw,0);assert.equal(saved.bag.salt,0);
+}
 assert.equal(recipeList.length,47);
-assert.equal(new Set(pieces.map(p=>p.id)).size,39);
-assert.equal(sites.filter(s=>/^F\d/.test(s.id)).length,12);
+assert.equal(new Set(pieces.map(p=>p.id)).size,40);
+assert.equal(sites.filter(s=>/^F\d/.test(s.id)).length,18);
 for(const a of islands){assert(terrain.heightAt(a.x,a.z)>1);assert(terrain.heightAt(a.x,a.z+a.r*1.5)<0);}
-for(const p of sites.filter(p=>!['soundings','buoy_line','roster','wind','archive','airbox','backup','F11','reef_survey','tide_arch','mast','white_tunnel'].includes(p.id)))assert(terrain.heightAt(p.x,p.z)>-.6,p.name);
+for(const p of sites.filter(p=>!['soundings','buoy_line','roster','wind','archive','airbox','backup','F11','reef_survey','tide_arch','mast','white_tunnel'].includes(p.id))){
+ if(p.id==='harbor'){
+  assert.equal(p.y,firstPier.top);
+  assert(Math.abs(p.x-firstPier.x)<firstPier.width/2&&Math.abs(p.z-firstPier.z)<firstPier.length/2,p.name);
+ }else assert(terrain.heightAt(p.x,p.z)>-.6,p.name);
+}
 for(const end of [0,1]){
  let s=new Voyage(),clock=0;const at=['hand'];
  const craft=(out,n)=>{
@@ -131,4 +181,85 @@ for(const end of [0,1]){
  assert.equal(saltWaterLevel(s),.09);
  turnDial(s,'salt_aid',2);
  assert.ok(saltWaterLevel(s)>.09);
+}
+
+// A supply pile yields its full load once, then a third with a day-long renewal; small finds never shrink.
+{
+ const s=new Voyage(),pile=resources.find(p=>p.id==='port-grove'),find=resources.find(p=>p.id==='first-berries'),spring=resources.find(p=>p.id==='port-spring');
+ const total=g=>Object.values(g).reduce((a,b)=>a+b,0);
+ assert.equal(total(pile.gift),37);assert.ok(pile.supply&&spring.supply);assert.equal(find.supply,undefined);
+ s.gather(pile);assert.equal(s.bag.plant_fiber,17);assert.equal(s.bag.berries,8);
+ s.clock=s.cool[pile.id];const looted=s.gather(pile);assert.equal(s.bag.plant_fiber,22);assert.equal(s.bag.berries,10);assert.equal(s.cool[pile.id]-s.clock,2880);
+ assert.match(s.resourceStatus(pile),/48 分钟.*2 个游戏日/);assert(looted.includes(s.resourceStatus(pile)));
+ assert(s.gather(pile).includes(s.resourceStatus(pile)));
+ let before=s.bag.berries;s.gather(find);assert.equal(s.bag.berries,before+4);s.clock=s.cool[find.id];s.gather(find);assert.equal(s.bag.berries,before+8);
+ s.gather(spring);assert.equal(s.bag.boiled_water,2);assert.equal(s.cool[spring.id]-s.clock,150);
+ s.clock=s.cool[spring.id];s.gather(spring);assert.equal(s.bag.boiled_water,3);assert.equal(s.bag.raw_water,10);assert.equal(s.cool[spring.id]-s.clock,1440);
+ assert.match(s.resourceStatus(spring),/24 分钟.*1 个游戏日/);
+ s.clock=s.cool[spring.id]-4.2;assert.equal(s.resourceStatus(spring),'5 秒后再来');assert(s.gather(spring).includes(s.resourceStatus(spring)));
+ s.clock=s.cool[spring.id];assert.equal(s.resourceStatus(spring),'');
+ assert.equal(resources.find(p=>p.id==='port-salvage').gift.copper,undefined);assert.equal(resources.find(p=>p.id==='reef-salvage').gift.copper,6);
+ // An older save that is already on cooldown counts as found.
+ const old=new Voyage({cool:{[pile.id]:500},clock:100});old.clock=600;old.gather(pile);assert.equal(old.bag.plant_fiber,5);
+}
+// Tide pools only yield around low water, and the tide note follows the same clock.
+{
+ const pool=resources.find(p=>p.id==='first-tide');assert.equal(pool.tide,'low');assert.equal(resources.find(p=>p.id==='reef-tangle').tide,'low');
+ const t=new Voyage();assert.equal(t.tide(),1);assert.equal(t.lowTide(),false);assert.equal(t.resourceStatus(pool),'退潮时可采');assert.match(t.gather(pool),/潮水还没退/);
+ t.clock=360;assert.ok(t.lowTide());assert.match(t.gather(pool),/^取得/);
+ t.clock=510;assert.ok(t.lowTide());t.clock=511;assert.equal(t.lowTide(),false);
+}
+// Perishables spoil after a day (raw) or two (cooked); collapsing costs a night and spoils them at once.
+{
+ const s=new Voyage();s.transfer({fish_raw:2,meat:1,fish_cooked:1});
+ s.clock=1439;s.tick(0,false,false);assert.equal(s.bag.fish_raw,2);
+ s.clock=1441;s.tick(0,false,false);assert.equal(s.bag.fish_raw,0);assert.equal(s.bag.meat,0);assert.equal(s.bag.spoiled_food,3);assert.equal(s.bag.fish_cooked,1);
+ s.clock=2881;s.tick(0,false,false);assert.equal(s.bag.spoiled_food,4);
+ s.tier=1;s.transfer({salt:1});assert.match(s.craft(recipeList.find(r=>r.id==='R14'),[]),/^制成/);assert.equal(s.bag.fish_bait,4);assert.equal(s.bag.spoiled_food,3);
+ const l=new Voyage({health:0});l.transfer({fish_raw:1,axe:1});const night=l.lostNight(22);
+ assert.equal(night.skip,558);assert.ok(Math.abs(night.timeOfDay-7.3)<1e-9);assert.equal(night.spoiled,1);
+ assert.equal(l.bag.fish_raw,0);assert.equal(l.bag.spoiled_food,1);assert.equal(l.bag.axe,1);assert.equal(l.health,60);assert.equal(l.stamina,50);assert.equal(l.wet,100);
+ assert.equal(new Voyage().lostNight(8).skip,1398);assert.equal(new Voyage({options:{calm:true}}).lostNight(8).skip,720);
+ const saved=new Voyage(JSON.parse(JSON.stringify(l)));assert.equal(saved.bag.spoiled_food,1);assert.equal(saved.bag.axe,1);assert.deepEqual(saved.found,{});assert.deepEqual(saved.spoilAt,{});
+}
+
+// Landmarks on the new terrain: hidden sites stand on land, rumour gates hold, the lookout reveals the chart, the stack is an offshore climb.
+{
+ for(const id of ['wreck-cove','cape-lookout','booby-stack','canoe-creek','canoe-dock'])assert(sites.some(p=>p.id===id),id);
+ for(const id of ['wreck-cove','cape-lookout','booby-stack']){const p=sites.find(p=>p.id===id);assert(p.hidden&&p.rumorOf,id);}
+ assert(terrain.heightAt(-78,1371)>10,'booby stack peak');
+ const wreckWater=terrain.heightAt(1387,-817);assert(wreckWater<-1&&wreckWater>-5,'wreck sits in shallow water: '+wreckWater);
+ const s=new Voyage(),wreck=sites.find(p=>p.id==='wreck-cove'),look=sites.find(p=>p.id==='cape-lookout');
+ const r=s.visit(wreck);assert(r.done);assert.equal(s.bag.glass,2);assert.equal(s.bag.copper,2);
+ assert.equal(Object.keys(s.seen).length,0);
+ const cx=Math.floor(look.x/20),cz=Math.floor(look.z/20);for(let j=-16;j<=16;j++)for(let i=-16;i<=16;i++)if(i*i+j*j<=256)s.seen[(cx+i)+','+(cz+j)]=1;
+ assert(Object.keys(s.seen).length>700);assert(s.visit(look).done);
+ for(const [id,to] of [['canoe-creek',[-545,-170]],['canoe-dock',[-629,-207]]]){const p=sites.find(p=>p.id===id);assert.deepEqual(p.to,to);assert(terrain.heightAt(to[0],to[1])>-0.6,id+' landing');}
+ const {STACKS,COVES}=await import('../src/expedition/Archipelago.js');
+ for(const [x,z] of STACKS)assert(terrain.heightAt(x,z)>5,'stack '+x+','+z);
+ assert.equal(COVES.length,4);
+ const a=islands.find(i=>i.id==='reef');assert(Math.abs(terrain.heightAt(a.x+Math.cos(2.45)*290,a.z+Math.sin(2.45)*290)+2.4)<1,'reef lagoon floor');
+}
+
+// Content pack: survey lines, discoveries, notice boards, the trap and salt plot, mail-boat piles.
+{
+ const {projects,surveySites}=await import('../src/expedition/CoastalSurvey.js');
+ assert.equal(projects.length,5);for(const id of ['mangrove','pine'])assert.equal(surveySites.filter(p=>p.project===id).length,4);
+ for(const id of ['F13','F14','F15','F16','F17','F18']){const p=sites.find(p=>p.id===id);assert(p&&Number.isFinite(p.x),id);}
+ const {boards,boardStatus,takeOffer}=await import('../src/expedition/Commission.js');
+ assert.equal(boards.length,3);for(const b of boards)assert(sites.some(p=>p.kind==='board'&&p.board===b.id),b.id);
+ const c=new Voyage({bag:{fish_raw:4,salt:0},clock:10});const port=boards[0];
+ assert.match(takeOffer(c,port,0),/取得/);assert.equal(c.bag.fish_raw,1);assert.equal(c.bag.salt,3);assert.equal(c.bag.boiled_water,1);
+ assert.match(takeOffer(c,port,0),/明天再来/);assert.equal(c.bag.fish_raw,1);
+ assert.match(takeOffer(c,port,1),/还需/);c.clock=1450;assert.match(takeOffer(c,port,1),/还需/);c.transfer({empty_shell:5});assert.match(takeOffer(c,port,1),/取得/);assert.equal(c.bag.old_cloth,2);
+ assert.equal(boardStatus(c,port).done[0],undefined,'a new day resets the board');
+ assert.equal(new Voyage(JSON.parse(JSON.stringify(c))).boards.port.done[1],1,'board flags survive a save');
+ const trap={id:'B40'};assert.equal(pieces.find(p=>p.id==='B40').cost.rope,1);
+ const t=new Voyage({bag:{}});assert.match(t.armTrap(trap),/需要一颗浆果/);t.transfer({berries:1});assert.match(t.armTrap(trap),/放饵/);assert.equal(t.bag.berries,0);
+ assert.match(t.emptyTrap(trap),/还不到时候/);t.clock=trap.armed+1;assert.match(t.emptyTrap(trap),/生肉 ×2/);assert.equal(trap.armed,0);assert.equal(t.bag.meat,2);
+ const p=new Voyage({bag:{spoiled_food:1}});assert.match(p.harvestPlot(),/还没有菜畦/);assert.match(p.plantPlot(true),/施了肥/);assert.equal(p.plot.at,720);assert.equal(p.bag.spoiled_food,0);
+ assert.match(p.harvestPlot(),/还在长/);p.clock=721;assert.match(p.harvestPlot(),/盐生菜 ×2/);assert.equal(p.plot,null);p.food=50;assert.match(p.use('salt_lettuce'),/使用了/);assert.equal(p.food,70);
+ p.clock=1000;assert.match(p.plantPlot(false),/一天后/);assert.equal(p.plot.at,2440);
+ for(const id of ['ferry-salt','ferry-reef','ferry-cape','ferry-out']){const f=sites.find(p=>p.id===id);assert(f&&f.kind==='ferry'&&f.fare.trip_food===3,id);assert(terrain.heightAt(f.x,f.z)>-0.6,id+' on land');}
+ const plot=sites.find(p=>p.id==='salt-plot');assert(plot.plot&&terrain.heightAt(plot.x,plot.z)>0);
 }

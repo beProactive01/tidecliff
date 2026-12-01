@@ -13,6 +13,14 @@ fish.update(1/60, observer);
 const slots = fish.n;
 const groups = fish.groups.filter(g => g.ocean && g.active);
 assert.equal(fish.populationKey(0), 'fish-0');
+const landingGroups=fish.groups.filter(g=>g.coralGarden?.endsWith('-dock'));
+assert.equal(new Set(landingGroups.map(g=>g.coralGarden)).size,8,'a landing is missing nearshore fish');
+const firstLanding=landingGroups[0];
+assert.equal(fish.populationKey(firstLanding.offset),'fish-'+firstLanding.offset);
+assert.notEqual(fish.populationKey(firstLanding.offset),fish.populationKey(firstLanding.offset+1));
+for(const landing of landingGroups){
+ assert.ok(landing.home.y>fish.floorAt(landing.home.x,landing.home.z)&&landing.home.y<0);
+}
 for (const y of [-2, -22, -45, -68, -88]) {
  assert.ok(groups.some(g => Math.abs(g.home.y - y) < 8), 'empty water layer at ' + y);
 }

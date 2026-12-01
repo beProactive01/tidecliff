@@ -1,4 +1,6 @@
 import { ShaderModule, UniformBlock } from '../engine/gpu/Shader.js';
+import { G } from '../engine/render/Frame.js';
+import { shadowModule } from '../engine/render/wgsl/lighting.js';
 import { reefOptics } from '../ocean/ReefOptics.js';
 import { RenderTarget } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
@@ -46,6 +48,26 @@ fn uwFlashCol() -> vec3f { return localLights.flashCol; }
 fn uwFlashCone() -> vec2f { return localLights.flashCone; }
 ` } );
 
+// Noniv/Abyssal-Garden's W_WATER. W_RAYS samples a filtered, animated
+// concentration field at two different world scales. Bake only the one channel
+// used by the shaft march, at its effective filtered resolution.
+const SHAFT_PATTERN = /* wgsl */`
+fn fragment( in: FSIn ) -> vec4f {
+	let p = in.uv * 6.2831853;
+	let t = frame.time * .45 + 23.;
+	var i = p;
+	var c = 0.;
+	for ( var n = 1; n <= 5; n++ ) {
+		let tt = t * ( 1. - 3.5 / f32( n ) );
+		i = p + vec2f( cos( tt - i.x ) + sin( tt + i.y ), sin( tt - i.y ) + cos( tt + i.x ) );
+		let sk = vec2f( sin( i.x + tt ), cos( i.y + tt ) );
+		c += abs( sk.x * sk.y ) / ( 1.25 * length( sk ) + 1e-4 );
+	}
+	let intensity = pow( abs( 1.17 - pow( c / 5., 1.4 ) ), 8. );
+	return vec4f( intensity, 0., 0., 1. );
+}
+`;
+
 const f32s = ( x ) => {
 
 	const s = String( x );
@@ -55,13 +77,15 @@ const f32s = ( x ) => {
 
 export class Underwater {
 
-	constructor( { depthTexture, maskTexture, query, caustics, fft } ) {
+	constructor( { depthTexture, maskTexture, query, caustics, fft, clouds = null, csm = null } ) {
 
 		this.depthTexture = depthTexture;
 		this.maskTexture = maskTexture;
 		this.query = query;
 		this.caustics = caustics;
 		this.fft = fft;
+		this.clouds = clouds;
+		this.csm = csm;
 		this.mediumTexture = null; // render target of the medium pass, set by the post chain
 
 		// explicit scene-camera uniforms (unjittered)
@@ -90,6 +114,8 @@ export class Underwater {
 		// (rgb: in-scatter, a: the pixel's view distance for the depth-aware upsample in the composite)
 		this.shaftTarget = new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'uwShafts' } );
 		this._shaftPass = null;
+		this.patternTarget = new RenderTarget( 96, 96, { colors: [ 'r8unorm' ], label: 'uwShaftPattern' } );
+		this._patternPass = null;
 
 	}
 
@@ -103,7 +129,8 @@ export class Underwater {
 	get shaftPass() {
 
 		if ( ! this._shaftPass ) this._shaftPass = new FullscreenPass( {
-			label: 'underwater shafts', colorFormats: [ 'rgba16float' ], modules: [ this.module ], code: this._shaftCode(),
+			label: 'underwater shafts', colorFormats: [ 'rgba16float' ], modules: [ this.module, ...( this.csm ? [ shadowModule ] : [] ), ...( this.clouds?.shadowModule ? [ this.clouds.shadowModule ] : [] ) ],
+			bindings: { uwShaftPattern: { texture: this.patternTarget.texture } }, code: this._shaftCode(),
 		} );
 		return this._shaftPass;
 
@@ -113,7 +140,14 @@ export class Underwater {
 	renderShafts( active ) {
 
 		this.uniforms.fields.hasShafts.value = active ? 1 : 0;
-		if ( active ) this.shaftPass.render( { colorViews: [ this.shaftTarget.texture ], clear: [ 0, 0, 0, 0 ] } );
+		if ( ! active ) return;
+		if ( this.caustics && this.shafts.value > 0 && G.night.value < .5 && G.sunDir.value.y > .015 ) {
+
+			this._patternPass ??= new FullscreenPass( { label: 'underwater shaft pattern', colorFormats: [ 'r8unorm' ], code: SHAFT_PATTERN } );
+			this._patternPass.render( { colorViews: [ this.patternTarget.texture ] } );
+
+		}
+		this.shaftPass.render( { colorViews: [ this.shaftTarget.texture ], clear: [ 0, 0, 0, 0 ] } );
 
 	}
 
@@ -230,28 +264,41 @@ fn underwaterMedium( uv: vec2f ) -> f32 {
 	_shaftCode() {
 
 		const shafts = this.caustics && this.caustics.module ? /* wgsl */`
-		if ( frame.night < 0.5 && frame.sunDir.y > 0.015 ) {
+		if ( underwaterParams.shafts > 0.0 && frame.night < 0.5 && frame.sunDir.y > 0.015 ) {
 			let steps = 20;
 			let surface = max( st.x - underwaterParams.camPos.y, 0.0 ) / max( dir.y, 1e-3 );
-			let maxD = min( min( dist, 26.0 ), select( 26.0, surface, dir.y > 0.0 ) );
+			let maxD = min( min( dist, 36.0 ), select( 36.0, surface, dir.y > 0.0 ) );
 			let ds = maxD / f32( steps );
-			// interleaved gradient noise on the pixel grid, moved every frame (Jimenez 2014) so the
-			// temporal resolve integrates the steps instead of freezing a noise pattern on screen
-			let fragPx = pixel + f32( frame.frameIndex % 64u ) * 5.588238;
-			let jitter = _uwIgn( fragPx );
-			// gusts / slicks vary over hundreds of metres: one sample for the whole march
-			let detK = causticsDetailK( underwaterParams.camPos.xz + dir.xz * ( maxD * 0.5 ) );
+			let jitter = _uwIgn( pixel + f32( frame.frameIndex % 64u ) * 5.588238 );
+			let midpoint = underwaterParams.camPos + dir * ( maxD * .5 );
+			let detK = causticsDetailK( midpoint.xz );
+			var causticPeaks = vec3f( 0. );
+			let cloud = ${ this.clouds?.shadowModule ? 'cloudsShadow( midpoint.xz + Ls.xz * ( max( frame.seaLevel - midpoint.y, 0.0 ) / mu ) )' : '1.0' };
 			for ( var i = 0; i < steps; i++ ) {
 				let s = ( f32( i ) + jitter ) * ds;
 				let p = underwaterParams.camPos + dir * s;
-				let z = max( st.x - p.y, 0.01 );
-				let caus = causticsSampleShaft( p, z, mix( 0.85, 1.9, smoothstep( 2.0, 22.0, s ) ), detK );
-				let Tl = exp( - sigT * ( s + z / mu ) );
-				// Passing through separate shafts at oblique angles must not cancel the bright peaks.
-				shafts += max( caus - 1.06, vec3f( 0.0 ) ) * Tl * ds;
+				let depthBelowTide = max( frame.seaLevel - p.y, 0.0 );
+				let entry = p.xz + Ls.xz * ( depthBelowTide / mu );
+				// W_RAYS projects two overlapping water patterns from the surface down the sun ray.
+				let broad = textureSampleLevel( uwShaftPattern, smpLinearRepeat, entry / 16.2, 0. ).r;
+				let fine = textureSampleLevel( uwShaftPattern, smpLinearRepeat, entry.yx / 6.6 + .3, 0. ).r;
+				// The island shelves are shallower than the reference canyons. Contract
+				// both projection scales together and retain only coincident openings.
+				let openings = smoothstep( .36, .88, broad ) * smoothstep( .25, .80, fine );
+				let pat = openings * openings;
+				let shadow = ${ this.csm ? 'sunShadowHard( p )' : '1.0' };
+				let transmission = exp( -sigT * ( s + depthBelowTide / mu ) );
+				shafts += transmission * ( pat * shadow * ds );
+				let caus = causticsSampleShaft( p, max( st.x - p.y, .01 ), mix( .85, 1.9, smoothstep( 2., 22., s ) ), detK );
+				causticPeaks += max( caus - 1.06, vec3f( 0. ) ) * transmission * ( shadow * ds );
 			}
-			let daylight = smoothstep( 0.015, 0.20, frame.sunDir.y ) * ( 1.0 - frame.night );
-			shafts *= sunE * sigS * ( phase * 3.0 + 0.08 ) * underwaterParams.shafts * daylight;
+			let facing = max( dot( dir, Ls ), 0. );
+			let broadPhase = .045 + .95 * facing * facing * facing;
+			let depthGain = smoothstep( .45, 3., st.x - underwaterParams.camPos.y );
+			let phase = .75 * ( 1. - g * g ) / ( 4. * PI * pow( 1. + g * g - 2. * g * dot( dir, Ls ), 1.5 ) ) + .25 / ( 4. * PI );
+			let daylight = smoothstep( .015, .23, frame.sunDir.y ) * ( 1. - smoothstep( .02, .5, frame.night ) );
+			shafts = shafts * ( .85 * broadPhase * depthGain ) + causticPeaks * ( 3. * phase + .08 );
+			shafts *= sunE * sigS * ( cloud * daylight * underwaterParams.shafts );
 		}` : '';
 
 		return /* wgsl */`
@@ -272,10 +319,7 @@ fn fragment( in: FSIn ) -> vec4f {
 
 	let Ls = - refract( - frame.sunDir, vec3f( 0.0, 1.0, 0.0 ), 1.0 / UW_IOR ); // toward the sun, underwater
 	let mu = max( Ls.y, 0.15 );
-	let cosPh = dot( dir, Ls );
 	let g = 0.85;
-	let phase = ( 1.0 - g * g ) / ( 4.0 * PI ) / pow( max( 1.0 + g * g - cosPh * 2.0 * g, 1e-4 ), 1.5 ) * 0.75 + 0.25 / ( 4.0 * PI );
-
 	let sunE = frame.sunColor * 0.96;
 
 	var shafts = vec3f( 0.0 );
@@ -327,6 +371,21 @@ fn _uwLit( m: f32, sigT: vec3f, zc: f32, dirY: f32, dist: f32 ) -> vec3f {
 	let e0 = exp( - a );
 	let e1 = exp( - max( a + kk * dist, vec3f( 0.0 ) ) );
 	return select( ( e0 - e1 ) / kk, e0 * dist, abs( kk ) < vec3f( 1e-4 ) );
+}
+
+// Abyssal Garden fogIn, with the ray integration clamped to the live water
+// surface and scaled by the live day sky. SIG, KD and WCOL are upstream.
+fn abyssalDaylight(dir: vec3f, distance: f32, cameraDepth: f32, sunCos: f32) -> vec3f {
+ let sigma=vec3f(.058,.0235,.0195);
+ let kd=vec3f(.056,.0245,.0170);
+ let d=min(distance,150.);
+ let start=kd*cameraDepth;
+ let rate=sigma-kd*dir.y;
+ let nearLight=exp(-start);
+ let farLight=exp(-max(start+rate*d,vec3f(0.)));
+ let line=select((nearLight-farLight)/rate,nearLight*d,abs(rate)<vec3f(.0001));
+ let bias=1.22+.30*pow(clamp(sunCos,0.,1.),4.);
+ return vec3f(.16,.58,.90)*sigma*line*bias;
 }
 
 // pixel: fragment coordinate of the composite (screenCoordinate)
@@ -446,12 +505,18 @@ fn underwaterComposite( uv: vec2f, pixel: vec2f ) -> vec4f {
 			extra = acc / wSum;
 		}
 
-		let T = exp( - sigT * dist );
+		let shelfDay = smoothstep(.018,.42,frame.sunDir.y) * (1.0-smoothstep(.1,.7,frame.night));
+		let brightSky = smoothstep(.07,.95,dot(ambE,vec3f(.2126,.7152,.0722)));
+		let blueWater = shelfDay * (.54 + .46 * brightSky);
+		let viewSigma = mix(sigT,vec3f(.081,.033,.025),blueWater*.52);
+		let T = exp(-viewSigma*dist);
 		var contact=1.0;
 		if(dist<16.0 && zc-dir.y*dist>.38 && d>1e-7) {
 			contact=reefContact(uv,ray*(-vz));
 		}
-		result = base * contact * T + inSun + inAmb + extra;
+		let garden = abyssalDaylight(dir,dist,zc,cosPh);
+		let gardenSky = garden * vec3f(.67,.76,.78) * (.59+.41*brightSky);
+		result = base * contact * T + inSun + mix(inAmb,gardenSky,blueWater) + extra;
 	}
 
 	// meniscus contact line and bright rim

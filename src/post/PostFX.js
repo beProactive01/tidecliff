@@ -90,9 +90,9 @@ export class PostFX {
 		// ---- auto exposure (eye adaptation), metered on the GPU from the 1/16 bloom level
 		this.aeUniforms = new UniformBlock( 'AutoExposureParams', {
 			enabled: [ 'f32', 1 ],
-			refLum: [ 'f32', 0.25 ], // scene average luminance that needs no correction
-			min: [ 'f32', 0.6 ],
-			max: [ 'f32', 6.0 ],
+			refLum: [ 'f32', 0.19 ], // scene average luminance that needs no correction (0.25 blew out the sand at noon)
+			min: [ 'f32', 0.5 ],
+			max: [ 'f32', 4.5 ],
 			up: [ 'f32', 1.6 ], // adaptation rates (1/s): brightening, darkening
 			down: [ 'f32', 1.1 ],
 		}, { label: 'autoExposure' } );
@@ -191,6 +191,7 @@ ${ taps }
 		// 'smaataa' (SMAA T2x style): SMAA on each jittered frame, the TAA accumulates the result
 		this.smaaIn = new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'smaaBeforeTAA' } );
 		this.taau = new TemporalUpscale( () => ( this.aaMode === 'smaataa' ? this.smaaIn.texture : this.beauty.texture ), this.finalDepth, sceneRenderer.velocityTexture, camera, sceneRenderer.waterMaskTexture, this.exposure );
+		this.underwaterLightShafts = true;
 		// anti-aliasing: 'taa' (the temporal upscaler, jittered camera), 'smaataa' (SMAA, then the TAA:
 		// crisp stable geometric edges from SMAA, sub-pixel detail and dithering from the TAA) or a
 		// spatial filter ('smaa', 'fxaa', 'none') writing the same resolved image (AntiAlias.js)
@@ -262,6 +263,7 @@ fn postDepthLoad( uv: vec2f, which: i32 ) -> f32 {
 
 fn postColorAO( uv: vec2f ) -> vec3f {
 	let c = textureSampleLevel( postScene, smpLinearClamp, uv, 0.0 ).rgb;
+	if ( post.aoStrength <= 0.0 ) { return c; }
 	let dO = postDepthLoad( uv, 0 );
 	let dF = postDepthLoad( uv, 1 );
 	// reversed depth: sky = 0; water in front of the opaque surface has a larger depth value
@@ -457,7 +459,7 @@ ${ reduce }
 		// look like day). Allow enough night adaptation for unlit forest paths.
 		let ratio = ae.refLum / avg;
 		let partial = select( ratio, pow( ratio, 0.8 ), ratio > 1.0 );
-		let tgt = clamp( partial, ae.min, mix( ae.max, 3.2, frame.night ) );
+		let tgt = clamp( partial, ae.min, mix( ae.max, 2.0, frame.night ) );
 		let cur = aeExposure[ 0 ];
 		let rate = select( ae.down, ae.up, tgt > cur );
 		let k = 1.0 - exp( - frame.dt * rate );
@@ -537,9 +539,11 @@ fn fragment( in: FSIn ) -> vec4f {
 	let l = luminance( c );
 	c = max( mix( vec3f( l ), c, post.saturation ), vec3f( 0.0 ) );
 	let exposed = l * frame.exposure;
-	let lowSun = ( 1.0 - frame.night ) * smoothstep( 0.0, 0.12, frame.sunDir.y ) * ( 1.0 - smoothstep( 0.18, 0.7, frame.sunDir.y ) );
+	let lowSun = ( 1.0 - frame.night ) * smoothstep( - 0.02, 0.10, frame.sunDir.y ) * ( 1.0 - smoothstep( 0.30, 0.65, frame.sunDir.y ) );
 	let highlight = smoothstep( 0.14, 0.82, exposed );
-	c *= mix( vec3f( 0.967, 1.003, 1.043 ), vec3f( 1.073, 1.018, 0.91 ), highlight * lowSun ) * ( 1.0 + 0.14 * smoothstep( 0.002, 0.022, exposed ) * ( 1.0 - smoothstep( 0.055, 0.24, exposed ) ) * ( 1.0 - frame.night ) );
+	// golden hour tints the mid-tones too, not only the highlights: without a key light there are no highlights to warm
+	let warmthMask = mix( smoothstep( 0.03, 0.55, exposed ), highlight, 0.35 );
+	c *= mix( vec3f( 0.967, 1.003, 1.043 ), vec3f( 1.09, 1.02, 0.90 ), warmthMask * lowSun ) * ( 1.0 + 0.14 * smoothstep( 0.002, 0.022, exposed ) * ( 1.0 - smoothstep( 0.055, 0.24, exposed ) ) * ( 1.0 - frame.night ) );
 	c *= pow( max( l, 1e-5 ) / 0.18, post.contrast - 1.0 );
 	// vignette (elliptical, soft)
 	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
@@ -666,14 +670,16 @@ fn fragment( in: FSIn ) -> vec4f {
 		if ( ! this._built ) this.beginFrame();
 		const T = this._timers || null;
 		this.motionBlur.compute( this._outW, this._outH );
-		this._aoDepthPass.render( { colorViews: [ this.aoDepth.texture ], clear: CLR } );
-		this.aoPass.render();
-		this._aoBlurXPass.render( { colorViews: [ this.aoBlurX.texture ], clear: CLR } );
-		this._aoBlurYPass.render( { colorViews: [ this.aoBlurY.texture ], clear: CLR } );
+		if ( this.params.aoStrength.value > 0 ) {
+			this._aoDepthPass.render( { colorViews: [ this.aoDepth.texture ], clear: CLR } );
+			this.aoPass.render();
+			this._aoBlurXPass.render( { colorViews: [ this.aoBlurX.texture ], clear: CLR } );
+			this._aoBlurYPass.render( { colorViews: [ this.aoBlurY.texture ], clear: CLR } );
+		}
 		this._mediumPass.render( { colorViews: [ this.medium.texture ], clear: CLR } );
 		// caustic shafts / torch beam march (half res): only while the lens can be under water (the CPU
 		// water height lags the GPU's by a frame: 1 m of margin)
-		if ( this.underwater.renderShafts ) this.underwater.renderShafts( this.camera.position.y < G.cameraWaterHeight.value + LENS_REACH + 1.0 );
+		if ( this.underwater.renderShafts ) this.underwater.renderShafts( this.underwaterLightShafts && this.camera.position.y < G.cameraWaterHeight.value + LENS_REACH + 1.0 );
 		if ( this.haze ) {
 
 			this.haze.update();

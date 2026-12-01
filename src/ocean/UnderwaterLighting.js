@@ -285,7 +285,13 @@ fn hookAmbientModulation( P: vec3f, N: vec3f ) -> vec3f {
 		let under = smoothstep( 0.0, 0.1, d );
 		// diffuse downwelling light: effective path ~1.2x depth, plus a little in-scattered blue
 		let atten = exp( - ( reefAbsorption(d*.5) + reefScattering(d*.5) ) * d * 1.2 ) * 0.85 + vec3f( 0.0, 0.02, 0.04 ) * exp( d * -0.1 );
-		result = mix( vec3f( 1.0 ), atten, under );
+		// Broad side fill as in Abyssal Garden amb()/side(). Shallow grit and
+		// rock normals remain visible even on the side away from the sun.
+		let day = smoothstep(.03,.46,frame.sunDir.y) * (1.0-smoothstep(.1,.7,frame.night));
+		let up = clamp(N.y*.5+.5,0.,1.);
+		let bounce = exp(-vec3f(.094,.039,.029)*d) * (.25+.75*up*up);
+		let fill = atten + bounce*vec3f(.29,.31,.26)*day;
+		result = mix( vec3f( 1.0 ), fill, under );
 	}
 #endif
 #endif

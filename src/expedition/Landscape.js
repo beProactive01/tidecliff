@@ -56,6 +56,7 @@ function buriedCliff(geometry){
 async function modelBatch(art,id,positions,far=false){
  const original=id==='strand-fan'?strandFan():await model(id),root=new Group(),axis=new Vector3(0,1,0);
  original.updateMatrixWorld(true);
+ if(id==='reef-rock-large')for(const [x,y,z,yaw,scale] of positions)art.addRockCollider(id,original,x,y,z,yaw,scale);
  const center=far?positions[0]:[0,0,0],lodParts=[];
  root.position.set(center[0],0,center[2]);
  if(far)original.updateDetail?.(Infinity);

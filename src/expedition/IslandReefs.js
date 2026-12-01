@@ -1,3 +1,5 @@
+import {plantCoastalReefGardens} from './CoastalReefGardens.js';
+import {plantSunkenReef,plantSunkenReefCoral} from './SunkenReef.js';
 import {extendShelf} from './Shelf.js';
 import {reefHabitats} from './ReefHabitats.js';
 // Coral spurs follow the islands' actual submerged contours. Sand chutes separate
@@ -45,6 +47,7 @@ export function plantIslandReefs(reef, totals) {
 			}
 		}
 	}
+	plantSunkenReef(reef,counts,totals);
 	// Put larger outcrops down first. Colonies attach to them, with clams on the
 	// lower shoulders and fans silhouetted above the crown. Leave the middle lane open.
 	const gardens = [[-3.8,546.3],[4.2,546.6],[-6.4,552.8],[6.3,554.7],[-10,560],
@@ -103,5 +106,36 @@ export function plantIslandReefs(reef, totals) {
   place('chalice',x,z,2,1.55);
  }
  extendShelf(reef,counts,totals);
+	// Kelp grows in uneven beds along the shoulders. A separate scatter seed keeps
+	// the coral gardens and the expedition's sand channels in the same places.
+	const kelpRng = mulberry32( 61803 );
+	for ( const [ cx, cz, dx, dz, attempts, size ] of [
+		[ -7.5, 553, 3.5, 3.2, 27, .98 ], [ -11, 559, 2.5, 4, 21, 1.09 ],
+		[ 7.3, 551.8, 2, 3.4, 17, .88 ], [ 9.6, 556.5, 2.2, 2.3, 8, .83 ],
+		[ -42, 2018.5, 3.5, 3.7, 25, 1.13 ], [ -46.4, 2024.5, 4.3, 3, 29, 1.28 ],
+		[ -48.5, 2030, 2.8, 2.7, 9, .95 ],
+	] ) {
+
+		for ( let n = 0; n < attempts; n ++ ) {
+
+			const a = kelpRng() * Math.PI * 2, r = Math.sqrt( kelpRng() );
+			const x = cx + Math.cos( a ) * r * dx, z = cz + Math.sin( a ) * r * dz;
+			if ( reef.terrain.heightAt( x, z ) > -2.9 ) continue;
+			if ( !reef.place( 'kelp', x, z, kelpRng, { layer: 3, allow: .69, onGround: true, size } ) ) continue;
+			counts.kelp = ( counts.kelp || 0 ) + 1;
+			totals.kelp = ( totals.kelp || 0 ) + 1;
+
+		}
+
+	}
+	for(const [x,z] of [[-5.8,552.2],[7.6,555],[-43,2021],[-46,2025],[35,555],[487,77]]){
+  for(let i=0;i<8;i++){
+   const a=i*2.4,r=.5+Math.sqrt(i)*.60;
+   place(i%3?'gardenCarpet':'gardenFrond',x+Math.cos(a)*r,z+Math.sin(a)*r,3,1.20);
+  }
+  place('gardenBowl',x,z,2,.95);
+ }
+ plantSunkenReefCoral(reef,counts,totals);
+ reef.coralGardens=plantCoastalReefGardens(reef,counts,totals);
  reef.islandReefCounts = counts;
 }

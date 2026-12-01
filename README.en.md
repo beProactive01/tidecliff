@@ -4,13 +4,13 @@
 
 You wake on the south beach of First Isle with a washed-up letter. Signal a ferry, stock up at Whitewall Harbor, and follow the chart past salt pans, shipwrecks, and a lighthouse that has gone dark.
 
-**Saltwater Days is a first-person island survival and base-building game for the browser, built on Daniel Greenheck's [Tidewater](https://github.com/dgreenheck/tidewater).** It extends Tidewater's WebGPU/WGSL renderer and ocean simulation with a Chinese-language story, a new archipelago, gathering, crafting, camp building, and coastal surveys. The game is currently a playtest build.
+**Saltwater Days is a first-person island survival and base-building game for the browser.** Gather supplies, set up camp, and sail between islands to reopen a lost shipping route. The game uses WebGPU and is available as a playtest.
 
 ![In-game footage of Whitewall Harbor, First Isle, a shallow reef, and the coast at dusk](docs/media/tidecliff-gameplay.gif)
 
 ## What you can do
 
-- **Sail and dive.** Pilot a small boat through offshore reefs, read navigation marks and soundings, and explore wrecks and shallow coral gardens.
+- **Sail and dive.** Pilot a small boat through offshore reefs and read navigation marks and soundings. Dive into First Isle's coral canyon, then look for tropical fish around the cliffs, sandbars and ring reefs of the outer islands.
 - **Gather, craft, and build.** Collect timber and flint, make tools, repair your boat, and prepare water and food before leaving camp.
 - **Investigate the islands.** Trace a broken shipping route from First Isle to Whitewall Harbor, the salt pans, and the outer islands. Repair coastal equipment and choose how the story ends.
 - **Watch the coast change.** Daylight and tides move with play time. Sea fog, passing showers, and storms change visibility and sea conditions.
@@ -20,8 +20,8 @@ You wake on the south beach of First Isle with a washed-up letter. Signal a ferr
 | Whitewall Harbor | First Isle |
 | --- | --- |
 | ![Whitewall Harbor's long pier and distant hills](docs/media/whitewall-harbor.jpg) | ![A beach hut, shoreline rocks, and forest on First Isle](docs/media/first-isle.jpg) |
-| **Shallow reef** | **Coast at dusk** |
-| ![Sunlight filtering down to a shallow coral reef](docs/media/shallow-reef.jpg) | ![The bay and treeline at dusk](docs/media/dusk-coast.jpg) |
+| **First Isle coral canyon** | **Coast at dusk** |
+| ![Coral terraces, sea fans and tropical fish in First Isle's underwater canyon](docs/media/coral-canyon.jpg) | ![The bay and treeline at dusk](docs/media/dusk-coast.jpg) |
 | **South Reef wreck** | **Pine Ridge bridge** |
 | ![A wreck on the shoreline of South Reef](docs/media/south-reef-wreck.jpg) | ![Suspension bridge through the forest on Pine Ridge](docs/media/pine-ridge-bridge.jpg) |
 
@@ -38,7 +38,7 @@ npm ci
 npm run dev -- --port 5193 --strictPort
 ```
 
-Open [127.0.0.1:5193](http://127.0.0.1:5193/) and pick the tutorial (**新手开局**) or story (**剧情开局**). The first load compiles shaders. Open **Esc → 设置** to change graphics settings or volume. Saves are stored per browser and local address.
+Pick the tutorial (**新手开局**) or story (**剧情开局**) to begin. The first load compiles shaders. Choose Low, Balanced or Native Display under **Esc → 设置 → 画质**. Saves are stored per browser and local address. [Open 127.0.0.1:5193](http://127.0.0.1:5193/)
 
 | Action | Controls |
 | --- | --- |
@@ -51,6 +51,10 @@ Open [127.0.0.1:5193](http://127.0.0.1:5193/) and pick the tutorial (**新手开
 
 See the [playtest guide in Chinese](试玩说明.md) for more controls. Use `npm run build` to produce the static build.
 
-## Upstream and licensing
+## References and credits
 
-Saltwater Days is based on this [Tidewater source snapshot](https://github.com/dgreenheck/tidewater/tree/4811ba48d795197de5621985f404e765c0b7c0ef) and retains the upstream [MIT licence and copyright notice](LICENSE). Third-party models, textures, fonts, and recordings retain their respective licences. See the [credits](CREDITS.md) and [browser model source manifest](public/models/tidecliff/SOURCES.json).
+- Ocean simulation and WebGPU rendering. [Tidewater](https://github.com/dgreenheck/tidewater)
+- Underwater lighting, coral and seabed meshing. [Abyssal Garden](https://github.com/Noniv/Abyssal-Garden)
+- Indirect lighting and ground bounce for land scenes. [Solstice](https://github.com/SamG-Coder/solstice)
+
+The code is released under the MIT license. Third-party models, textures, fonts and recordings retain their respective licenses and notices. [MIT license](LICENSE) · [Full credits](CREDITS.md) · [Model source manifest](public/models/tidecliff/SOURCES.json)

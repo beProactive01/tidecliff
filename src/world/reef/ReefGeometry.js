@@ -1714,6 +1714,82 @@ export function createPenicillus( rng, lod ) {
 
 }
 
+// Adapted from Noniv/Abyssal-Garden's column and blade. Every LOD samples the
+// same stipes and leaf attachments so the crown stays in place during a fade.
+export function createKelpColumn( rng, lod ) {
+
+	const b = new MeshBuilder();
+	const height = rand( rng, 2.4, 3.05 ), strands = 2 + Number( rng() < .55 );
+	const phase = rng() * TAU, twist = rand( rng, 2.1, 3.9 ), spread = rand( rng, .12, .22 );
+	const lean = rng() * TAU, bow = rand( rng, .12, .35 );
+	const tiers = 13, rings = [ 12, 8, 5 ][ lod ], rows = [ 7, 4, 3 ][ lod ];
+	for ( let strand = 0; strand < strands; strand ++ ) {
+
+		const stipe = t => {
+
+			const a = phase + strand * TAU / strands + twist * t, radius = spread * ( 1 - .6 * t );
+			return new THREE.Vector3( Math.cos( a ) * radius + Math.cos( lean ) * bow * t * t,
+				height * t, Math.sin( a ) * radius + Math.sin( lean ) * bow * t * t );
+
+		};
+		const points = [], radii = [];
+		for ( let k = 0; k <= rings; k ++ ) {
+
+			const t = k / rings;
+			points.push( stipe( t ) );
+			radii.push( .029 * ( 1 - .72 * t ) );
+
+		}
+		tube( b, points, radii, { sides: [ 6, 4, 3 ][ lod ], data: i => [ i / rings, 2, 0 ] } );
+
+		for ( let tier = 0; tier < tiers; tier ++ ) {
+
+			const t = .09 + .88 * ( tier + rng() * .45 ) / tiers;
+			const root = stipe( t ), a = phase + strand * TAU / strands + tier * 2.4 + rand( rng, -.5, .5 );
+			const length = rand( rng, .7, 1.14 ) * ( 1 - .5 * t * t );
+			const width = length * rand( rng, .13, .20 ), tilt = rand( rng, .94, 1.35 ) - .62 * t;
+			const curl = rand( rng, -.08, .7 ), roll = rand( rng, -.95, .95 ), wave = rng() * TAU;
+			if ( tier % ( lod + 1 ) !== 0 && tier !== tiers - 1 ) continue;
+
+			const first = b.count, start = b.index.length;
+			const tip = ( v, u ) => {
+
+				const shape = Math.pow( Math.max( 0, Math.sin( Math.PI * Math.pow( v, .82 ) ) ), .7 );
+				const reach = length * v * Math.sin( tilt + curl * v * .5 );
+				const lift = length * v * Math.cos( tilt + curl * v * .5 );
+				const side = u * width * shape * Math.cos( roll * v );
+				const fold = width * shape * ( ( 1 - Math.abs( u ) ) * .25 +
+					u * ( Math.sin( roll * v ) + .28 * Math.sin( 10 * v + wave ) ) );
+				const pos = new THREE.Vector3( root.x + Math.cos( a ) * reach - Math.sin( a ) * side,
+					root.y + lift + fold, root.z + Math.sin( a ) * reach + Math.cos( a ) * side );
+				return b.vertex( pos, _up, pos.y / height, .77 + .23 * v, u, v );
+
+			};
+			const base = tip( 0, 0 );
+			for ( let k = 1; k < rows; k ++ ) {
+
+				const row = b.count;
+				for ( const u of [ -1, 0, 1 ] ) tip( k / rows, u );
+				for ( let j = 0; j < 2; j ++ ) {
+
+					if ( k === 1 ) b.tri( base, row + j, row + j + 1 );
+					else b.quad( row - 3 + j, row + j, row + j + 1, row - 2 + j );
+
+				}
+
+			}
+			const end = tip( 1, 0 );
+			b.tri( end - 3, end, end - 2 );
+			b.tri( end - 2, end, end - 1 );
+			b.backfaces( first, start );
+
+		}
+
+	}
+	return b.build( { normals: true } );
+
+}
+
 // Sargassum (Caribbean brown alga): wiry, branching axes bearing serrated lance-shaped leaves
 // and small round gas bladders, in bushy tufts on the shallow reef flat; very flexible. About
 // 0.45 m tall at scale 1. aData = ( height t, ao, part (0 axis, 1 leaf, 2 bladder), random )
@@ -2091,5 +2167,71 @@ export function createConch( rng, lod ) {
 	} );
 	smoothNormals( b );
 	return b.build();
+
+}
+
+// Fractured limestone. Each bed has a different reach, so the broken face
+// projects and undercuts in sections instead of following a rounded profile.
+export function createReefBed( rng, lod ) {
+
+ const profile = [
+  [ -.29, .82 ], [ .02, 1 ], [ .19, .84 ], [ .29, .99 ],
+  [ .43, .91 ], [ .49, .75 ], [ .59, .90 ], [ .75, .79 ],
+  [ .85, .60 ], [ .92, .48 ],
+ ];
+ const points = [ 24, 16, 10 ][ lod ];
+ const b = new MeshBuilder();
+ const phase = rng() * TAU, seam = rng() * TAU, length = rand( rng, .79, .91 );
+ const height = rand( rng, .79, 1.12 );
+ for ( let j = 0; j < profile.length; j ++ ) {
+  const [ y, rim ] = profile[ j ];
+  for ( let k = 0; k < points; k ++ ) {
+   const a = k / points * TAU;
+   const facet = .90 + .085 * Math.sin( 3 * a + phase ) + .058 * Math.cos( 7 * a + seam );
+   const broken = .94 + .09 * Math.sin( a * 3.0 + y * 7 + seam ) + .08 * Math.cos( a * 9 - j * .46 );
+   const x = Math.cos( a ) * rim * length * facet * broken + .22 * y + .04 * Math.cos( j );
+   const z = Math.sin( a ) * rim * .60 * facet * broken - .14 * y;
+   const h = height * ( y + x * .15 - z * .073 + .038 * Math.sin( a * 2 + y * 3.8 + seam ) );
+   const ao = j < 2 ? .76 : j === 4 || j === 7 ? .80 : .98;
+   b.vertex( _p.set( x, h, z ), _up, clamp(y,0,1), ao, 0, (j % 3) * .35 );
+   if ( j > 0 ) {
+    const next = ( k + 1 ) % points, prev = ( j - 1 ) * points, row = j * points;
+    b.quad( prev + k, row + k, row + next, prev + next );
+   }
+  }
+ }
+ const low = b.vertex( _p.set( 0, -.29 * height, 0 ), _up, 0, .6 );
+ const high = b.vertex( _p.set( .19, .92 * height, -.14 ), _up, 1, 1 );
+ for ( let k = 0; k < points; k ++ ) {
+  const last = (profile.length - 1) * points, next = (k + 1) % points;
+  b.tri( low, k, next );
+  b.tri( high, last + next, last + k );
+ }
+ return b.build( { normals: true } );
+
+}
+
+export function createReefShingle( rng, lod ) {
+
+ const b = new MeshBuilder(), phase = rng() * TAU;
+ for (let i = 0; i < 7; i++){
+  const angle = phase + i * TAU * .618, r = .11 + i * .075;
+  const ox = Math.cos(angle) * r, oz = Math.sin(angle) * r;
+  const size = rand(rng,.07,.19), h = size * rand(rng,.43,.76);
+  const edges = lod === 0 ? 7 : 5, start = b.count;
+  for (let row = 0; row < 2; row++) for (let k = 0; k < edges; k++) {
+   const a = angle + k / edges * TAU, facet = .85 + .19 * Math.sin(a * 3 + i);
+   const v = size * facet * (row ? .67 : 1);
+   b.vertex(_p.set(ox + Math.cos(a)*v, row ? h*(.83+.21*Math.sin(a)) : -.03, oz + Math.sin(a)*v*.74),
+    _up, row, row ? .9 : .68, 0, i / 7);
+  }
+  const top = b.vertex(_p.set(ox,h,oz),_up,1,1,0,i/7);
+  for (let k = 0; k < edges; k++){
+   const next = (k + 1) % edges;
+   b.quad(start+k,start+edges+k,start+edges+next,start+next);
+   b.tri(top,start+edges+next,start+edges+k);
+  }
+ }
+ return b.build( { normals: true } );
 
 }

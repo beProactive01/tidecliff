@@ -7,11 +7,12 @@ export function fieldImage(file,alt='',className=''){
  return image;
 }
 export function itemImage(id){
+ if(id==='salt_lettuce')id='seaweed';
  return fieldImage('items/'+(Object.hasOwn(names,id)||id==='fresh_fish'?id:'parcel'));
 }
-const provisions=new Set(['boiled_water','waterskin','water_soup','berries','roast_plant','roast_meat','fish_cooked','trip_food','food_kit']);
+const provisions=new Set(['boiled_water','waterskin','water_soup','berries','salt_lettuce','roast_plant','roast_meat','fish_cooked','trip_food','food_kit']);
 const equipment=new Set(['axe','shovel','stone_pick','stone_hammer','flippers','rope_kit','dive_bag','spear','steel_spear','crowbar','rod_item','island_capture_tool']);
-const itemActions={boiled_water:'饮用',waterskin:'饮用',water_soup:'饮用',berries:'食用',roast_plant:'食用',roast_meat:'食用',fish_cooked:'食用',trip_food:'食用',food_kit:'打包',warm_cloth:'使用',air_kit:'补气',care_kit:'养护',lantern:'点亮',torch:'点亮',plant_bait:'挂饵',fish_bait:'挂饵',chart_pack:'标记',tide_note:'查潮汐',track_note:'查足迹',sounding_lead:'测深',survey_crank:'查看',depth_spool:'查看'};
+const itemActions={boiled_water:'饮用',waterskin:'饮用',water_soup:'饮用',berries:'食用',salt_lettuce:'食用',roast_plant:'食用',roast_meat:'食用',fish_cooked:'食用',trip_food:'食用',food_kit:'打包',warm_cloth:'使用',air_kit:'补气',care_kit:'养护',lantern:'点亮',torch:'点亮',plant_bait:'挂饵',fish_bait:'挂饵',chart_pack:'标记',tide_note:'查潮汐',track_note:'查足迹',sounding_lead:'测深',survey_crank:'查看',depth_spool:'查看'};
 const groups=['全部','补给','工具','材料','渔获'];
 
 function element(tag,cls,text){
@@ -57,7 +58,7 @@ export function renderPack(book){
   detail.replaceChildren();
   if(!item){detail.append(element('span','','行囊是空的'));return;}
   const label=element('div','tc-pack-description');label.append(element('strong','',item.name));
-  const recipes=recipeList.filter(r=>r.tier<=s.tier&&r.cost[item.id]).map(r=>names[r.out]||r.out);
+  const recipes=recipeList.filter(r=>r.tier<=s.tier).map(r=>s.recipeFor(r)).filter(r=>r.cost[item.id]).map(r=>names[r.out]||r.out);
   const note=item.fish?'处理成生鱼肉，可烤鱼、晒干粮或做鱼饵。整鱼可卖给白墙港鱼摊。':
    item.worn?'待养护':!item.action&&recipes.length?'可制作 '+recipes.slice(0,2).join('、'):'';
   if(note)label.append(element('small','',note));

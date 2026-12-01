@@ -12,6 +12,7 @@ export class Engine {
 
 		this.container = container;
 		this.renderScale = 1;
+		this.nativePixels = false;
 		this.clock = new Timer();
 		this.frame = 0;
 		this.onResize = [];
@@ -58,9 +59,12 @@ export class Engine {
 	resize() {
 
 		const w = window.innerWidth, h = window.innerHeight;
-		const dpr = this.renderScale;
-		this.canvas.width = Math.max( 1, Math.floor( w * dpr ) );
-		this.canvas.height = Math.max( 1, Math.floor( h * dpr ) );
+		const pixelRatio = this.nativePixels ? window.devicePixelRatio || 1 : 1;
+		const dpr = Math.min( pixelRatio * this.renderScale, GPU.limits.maxTextureDimension2D / Math.max( w, h, 1 ) );
+		const width = Math.max( 1, Math.floor( w * dpr ) );
+		const height = Math.max( 1, Math.floor( h * dpr ) );
+		if ( this.canvas.width !== width ) this.canvas.width = width;
+		if ( this.canvas.height !== height ) this.canvas.height = height;
 		this.canvas.style.width = w + 'px';
 		this.canvas.style.height = h + 'px';
 		this.camera.aspect = w / h;

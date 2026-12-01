@@ -6,6 +6,7 @@ import { standard } from '../materials/Materials.js';
 import { G } from '../engine/render/Frame.js';
 import { WORLD } from './WorldLayout.js';
 import { srgb, rot2, terrainShadingModule } from './terrain/TerrainShading.js';
+import {createAbyssalSeabed, reefVolumeMaskModule} from './terrain/AbyssalSeabed.js';
 
 // = GrassField FADE_T0 (vegetation/GrassField.js): tier 0 blades drop out at random distances in
 // this range. Kept as a literal so the terrain doesn't pull in the grass field's shaders.
@@ -90,6 +91,9 @@ export class Terrain {
 		this.mesh.staticVelocity = true;
 		this.mesh.name = 'Terrain';
 		scene.add( this.mesh );
+		for ( const volume of [terrainData.sunkenReefMesh, terrainData.coralCanyonMesh] ) {
+			if ( volume ) scene.add( createAbyssalSeabed( volume, terrainGPU ) );
+		}
 
 	}
 
@@ -97,7 +101,9 @@ export class Terrain {
 	finalizeMaterial() {
 
 		const mat = this.material;
+		const hasVolumes = this.data.sunkenReefMesh || this.data.coralCanyonMesh;
 		const modules = [ this.gpu.module, terrainShadingModule(), this.lod.module ];
+		if ( hasVolumes ) modules.push( reefVolumeMaskModule );
 		if ( this.wetness ) {
 
 			modules.push( ...( this.wetness.modules || [] ) );
@@ -109,7 +115,8 @@ export class Terrain {
 		mat.modules = modules;
 		mat.defines.HAS_WETNESS = this.wetness ? 1 : 0;
 		mat.defines.MATERIAL_SUN_MODULATION = this.sunShadow ? 1 : 0;
-		mat.surface = TERRAIN_SURFACE;
+		mat.surface = hasVolumes ? 'if(reefVolumeHere(in.P)){discard;}\n' + TERRAIN_SURFACE : TERRAIN_SURFACE;
+		if ( hasVolumes ) mat.shadow = 'return !reefVolumeHere(in.P);';
 		mat.needsUpdate = true;
 
 	}
@@ -719,6 +726,11 @@ const TERRAIN_SURFACE = /* wgsl */`
 	}
 
 	outN = terrainPerturbNormal( p, N0, hdOut, 1.0 );
+	// The diffuse textures already show the sand grains and litter. Limit the angle of the
+	// land's bump normals so unresolvable relief cannot make bands of unlit pixels on a slope.
+	let landBump = mix( 0.48, 0.27, smoothstep( 0.006, 0.038, footprintXZ ) );
+	let slopeBump = mix( landBump, landBump * 0.56, smoothstep( 0.08, 0.28, slope ) );
+	outN = normalize( mix( outN, normalize( mix( N0, outN, slopeBump ) ), smoothstep( -0.2, 0.75, h ) ) );
 
 	// Near tree geometry still owns the detailed shadows. Fade into the terrain
 	// footprint as the canopy changes into cards, without extending the cascades.

@@ -3,12 +3,13 @@ import {headlandEncounter,soundShelf} from './Headland.js';
 import {Harvest} from './Harvest.js';
 import {restored,projects,epilogues} from './CoastalSurvey.js';
 import {operationFor,operate} from './FieldOperations.js';
-import {placement,anchorAt,storeItem,drawWater,climate} from './Camp.js';
+import {placement,restoreHutBed,anchorAt,storeItem,drawWater,climate} from './Camp.js';
 import {SeaLife} from './SeaLife.js';
 import {Controls} from './Controls.js';
 import {Encounter} from './Encounter.js';
 import {Fieldwork} from './Fieldwork.js';
-import {Voyage,names,pieces,recipeList,stations} from './Voyage.js';
+import {Voyage,names,pieces,recipeList,stations,format} from './Voyage.js';
+import {boardById,boardStatus,takeOffer,offerLine} from './Commission.js';
 import {Scenery} from './Scenery.js';
 import {Book} from './Book.js';
 import {route} from './Route.js';
@@ -23,6 +24,12 @@ const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const saltStops=pilotageStops(landings().find(p=>p.id==='salt-dock'));
 const harborLanding={x:54,z:-70,yaw:Math.PI*.7};
 const islandLanding={x:-10,z:527,yaw:0};
+// Outbound mail-boat runs from the harbour: each opens after its island's story beat and costs three rations.
+const ferryDestinations=[
+ {id:'salt',name:'盐叶岛',landing:{x:531,z:69,yaw:Math.PI*.7},unlocked:s=>s.has('salt_aid'),minutes:90},
+ {id:'reef',name:'南礁岛',landing:{x:110,z:1363,yaw:Math.PI*.2},unlocked:s=>s.has('shen'),minutes:150},
+ {id:'cape',name:'黑岬岛',landing:{x:-932,z:-487,yaw:Math.PI*.4},unlocked:s=>s.has('zhou'),minutes:150},
+];
 const prepareFor={
  launch:['tang','salt_door'],salt_ditch:['tang','salt_door'],
  soundings:['buoy_line'],airbox:['shen'],shen:['shen'],scout:['bulkhead','power'],
@@ -96,8 +103,7 @@ export class Expedition{
   this.art.ferrySlot.when=()=>s.has('bell');this.art.returnFerrySlot.when=()=>s.has('harbor');this.art.rescueSlot.when=()=>s.ending==='rescue';
   a.player.canBoard=()=>s.has('launch');a.player.packFactor=()=>this.loadFactor||1;a.player.steady=()=>s.options?.steady;a.player.swimGear=()=>s.bag.flippers?1.42:1;
   for(const b of s.pieces){
-   const floor=this.art.hutFloor;
-   if(b.id==='B01'&&!b.support&&b.y<floor.top&&Math.abs(b.x-floor.center.x)<floor.half.x&&Math.abs(b.z-floor.center.z)<floor.half.z)b.y=floor.top;
+   restoreHutBed(b,this.art.hutFloor,definitions.get('B01').size);
    this.art.build(b);
   }
   if(Number.isFinite(s.hour))a.settings.timeOfDay=s.hour;
@@ -117,7 +123,7 @@ export class Expedition{
    }
   }else if(mode==='beginner')this.move(-6,528,Math.atan2(-2,-4));
   else this.move(5,529,Math.PI/4);
-  this.art.streamNear(a.player.position.x,a.player.position.z);
+  this.art.updateFruit(s);this.art.streamNear(a.player.position.x,a.player.position.z);
   this.active=true;this.book.refresh();this.save();
   window.addEventListener('pagehide',()=>this.save());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)this.save();});
@@ -194,9 +200,11 @@ export class Expedition{
   if(k==='care_kit'){if(!s.bag[k])return '没有养护包。';s.bag[k]--;s.wear={};return '工具已重新养护，包括石斧和石镐。';}
   if(k==='plant_bait'||k==='fish_bait'){s.bag[k]--;s.baitUntil=s.clock+150;return '已挂饵，接下来两分半鱼会更快试口。';}
   if(k==='chart_pack'){s.bag[k]--;const p=this.app.player.position;s.marks??=[];s.marks.push([Math.round(p.x),Math.round(p.z)]);return '已在海图上标下当前位置。';}
-  if(k==='tide_note')return '现在'+(Math.cos(s.clock/84)>0?'涨潮':'退潮')+'。潮穴入口的标尺和高岸退路可用来核对。';
+  if(k==='tide_note')return '现在'+(s.lowTide()?'是低潮，潮池和海草结都能采，窗口约两个半小时':s.tide()>0?'潮位偏高，潮池还淹着；低潮前后两个半小时才能采':'潮位正在退低，快到低潮了')+'。潮穴入口的标尺和高岸退路可用来核对。';
   if(k==='track_note'){const a=this.fauna.actor.filter(a=>[43,44,45].includes(a.id)).sort((a,b)=>dist(a,this.app.player.position)-dist(b,this.app.player.position))[0];return '最近的足迹在 '+Math.round(dist(a,this.app.player.position))+' 米外的'+a.region+'。';}
-  const text=s.use(k);this.save();return text;
+  const previousAir=s.air,text=s.use(k);
+  if(k==='air_kit'&&s.air>previousAir)this.app.audio?.airRefill();
+  this.save();return text;
  }
  manage(b){
   const def=pieces.find(r=>r.id===b.id),s=this.state,B=this.book;
@@ -223,6 +231,7 @@ export class Expedition{
     boat.moored=!boat.moored;boat.mooring.anchor.copy(boat.position);boat.mooring.heading=boat.getYaw();B.close();B.feedback(boat.moored?'缆绳已系牢。':'缆绳已松开。');this.save();}));
    if(b.id==='B35')body.append(B.btn('校准信标',()=>{if(!s.has('mount')){B.feedback('先把主灯镜座装好。');return;}
     s.marks??=[];for(const l of this.art.lamps){const {x,z}=l.source.position;if(s.has(l.id)&&!s.marks.some(m=>m[0]===x&&m[1]===z))s.marks.push([x,z]);}B.open('海图');this.save();}));
+   if(b.id==='B40')body.append(B.btn(b.armed?'收陷阱':'放饵（浆果 ×1）',()=>{const msg=b.armed?s.emptyTrap(b):s.armTrap(b);this.save();this.manage(b);B.feedback(msg);}));
    if(b.id==='B08')body.append(B.btn('拧干并晾起湿衣',()=>{s.wet=0;B.close();B.feedback('衣服已经干爽。');this.save();}));
    if(b.id==='B07'||b.id==='B38')body.append(B.btn('查看回程',()=>B.open('海图')));
    if(b.id==='B22'||b.id==='B23')body.append(B.btn(b.id==='B22'?'净化一份原水':'取雨水　'+Math.floor(b.rain||0)+'/12',()=>{const msg=drawWater(s,b);this.save();this.manage(b);B.feedback(msg);}));
@@ -248,6 +257,7 @@ export class Expedition{
   if(!at.err&&this.harvest.overlaps(at,def).length)at.err="先清除占地的树干或矿石。";
   return at;
  }
+ travelTo(landing){this.move(landing.x,landing.z,landing.yaw);this.art.streamNear(landing.x,landing.z);this.state.survey(landing.x,landing.z);this.save();}
  travelFerry(toHarbor){
   const s=this.state,landing=toHarbor?harborLanding:islandLanding;
   if(toHarbor&&!s.checkpoint)s.checkpoint={x:landing.x,z:landing.z};
@@ -263,11 +273,23 @@ export class Expedition{
  interact(p,choice,resolved=false){
   if(!p)return;
   const s=this.state,B=this.book;
-  if(p.kind==='ferry'&&s.has('harbor')){
+  if(p.kind==='ferry'&&(p.id==='harbor'||p.id==='ferry_return')&&s.has('harbor')){
    const toHarbor=p.id==='harbor';
    this.travelFerry(toHarbor);
    B.feedback(toHarbor?'邮渡已抵达白墙港。':'邮渡已抵达初望屿。');
    return;
+  }
+  if(p.kind==='ferry'&&p.fare){
+   if(!s.enough(p.fare)){B.feedback('船家要 '+format(p.fare)+' 作为船资。');return;}
+   if(p.dest==='islands'){
+    const options=ferryDestinations.filter(d=>d.unlocked(s));
+    if(!options.length){B.feedback('还没有别的岛开通邮渡。先去把那些岛的航线查清。');return;}
+    B.dialog('邮渡出港',{question:'去哪一站？每程船资 '+format(p.fare)+'。',choices:options.map(d=>d.name)},i=>{
+     if(!s.enough(p.fare)){B.feedback('船资不够了。');return;}
+     const d=options[i];s.transfer(p.fare,-1);this.travelTo(d.landing);s.clock+=d.minutes;B.close();B.feedback('邮渡已抵达'+d.name+'。');this.save();});
+    return;
+   }
+   s.transfer(p.fare,-1);this.travelTo(harborLanding);s.clock+=120;B.feedback('邮渡已抵达白墙港。');this.save();return;
   }
   if(p.kind==='headland'){headlandEncounter(this,p);return;}
   if(p.kind==='harvest'){this.harvest.hit(p);return;}
@@ -279,6 +301,13 @@ export class Expedition{
   if(p.project==='west'&&[0,3].includes(p.stage)&&restored(s,'west')){
    B.dialog('长风岛货索',{question:'货斗两端都已经修复。',choices:['留在此站','乘货斗到对站']},i=>{if(i){const [,x,z]=projects[0].sites[p.stage===0?3:0];this.move(x+1.4,z+1.3);s.clock+=85;this.save();}B.close();});return;
   }
+  if(p.project==='mangrove'&&[0,3].includes(p.stage)&&restored(s,'mangrove')){B.feedback(s.gather({id:'barge-hold-'+p.stage,gift:{driftwood:4,old_cloth:2,salt:2},regrow:1440}));this.save();return;}
+  if(p.project==='pine'&&p.stage===3&&restored(s,'pine')){const cx=Math.floor(p.x/20),cz=Math.floor(p.z/20);for(let j=-15;j<=15;j++)for(let i=-15;i<=15;i++)if(i*i+j*j<=225)s.seen[(cx+i)+','+(cz+j)]=1;B.feedback('从瞭望架望出去，方圆三百多米的海岸都记进了海图。');this.save();return;}
+  if(p.kind==='board'&&p.board){const board=boardById(p.board);if(!board)return;
+   B.open('委托板',body=>{const h=document.createElement('h2');h.textContent=board.name;body.append(h);const meta=document.createElement('p');meta.className='tc-meta';meta.textContent='以物易物，每项委托每天可交一次。';body.append(meta);const st=boardStatus(s,board);
+    board.offers.forEach((o,i)=>{const b=B.btn((st.done[i]?'✓ ':'')+offerLine(o),()=>{const msg=takeOffer(s,board,i);this.save();B.feedback(msg);this.interact(p);});if(st.done[i])b.disabled=true;body.append(b);});});return;}
+  if(p.id==='salt-plot'){if(!s.has('salt_aid')){B.feedback('盐田的渠还没修通，这里种不了东西。');return;}
+   const msg=s.plot&&s.clock>=s.plot.at?s.harvestPlot():s.plot?'菜畦还在长，约 '+Math.ceil((s.plot.at-s.clock)/60)+' 分钟后成熟。':s.plantPlot(s.bag.spoiled_food>0);B.feedback(msg);this.save();return;}
   if(p.kind==='hoist'){const other=this.art.points.find(v=>v.kind==='hoist'&&v.top!==p.top);this.move(other.x,other.z,this.app.player.yaw,other.y+.12);this.save();return;}
   if(p.kind==='dock'){
    const boat=this.app.boatCtl;
@@ -296,6 +325,8 @@ export class Expedition{
   }
   if(p.id==='zhou'&&choice===1&&!resolved){this.encounter.begin(p,choice);return;}
   const op=operationFor(p);
+  if(p.kind==='lookout'){const R=p.lookout||12,cx=Math.floor(p.x/20),cz=Math.floor(p.z/20);for(let j=-R;j<=R;j++)for(let i=-R;i<=R;i++)if(i*i+j*j<=R*R)s.seen[(cx+i)+','+(cz+j)]=1;const r=s.visit(p);B.feedback(r.done?'从塔顶望出去，方圆三百多米的海岸都记进了海图。':r.text);this.save();return;}
+  if(p.kind==='canoe'&&p.to){this.move(p.to[0],p.to[1],this.app.player.yaw);s.clock+=40;s.survey(p.to[0],p.to[1]);B.feedback(p.id==='canoe-dock'?'独木舟逆着潮沟滑进了红树林。':'独木舟顺着潮沟滑回了泊位。');this.save();return;}
   if(op&&!resolved&&!s.has(p.id)&&s.target?.id===p.id){operate(this,p,op);return;}
   const r=s.visit(p,choice);
   if(r.recorded)this.save();
@@ -387,19 +418,24 @@ export class Expedition{
   if(this.book.tab)return;
   const underwater=a.camera.position.y<(a.cameraWaterHeight??0)-.22;
   const airPocket=dist(p.position,{x:33,z:47})<2.1&&p.position.y>-3.8 || dist(p.position,{x:-29,z:2025})<2.7&&p.position.y>-4;
-  s.tick(dt,underwater&&!airPocket,p.mode==='walk'&&(I.down('ShiftLeft')||I.down('ShiftRight'))&&(I.down('KeyW')||I.down('KeyS')));
+  // Survival and climate only run once the frame rate has settled, and a stalled frame counts as at most a quarter second:
+  // the first shader compiles can stall for tens of seconds with the player still under the not-yet-queried water surface.
+  this.settle=Math.min(1,(this.settle||0)+(dt<.1?dt:0));const simDt=this.settle>=1?Math.min(dt,.25):0;
+  s.tick(simDt,underwater&&!airPocket&&simDt>0,p.mode==='walk'&&(I.down('ShiftLeft')||I.down('ShiftRight'))&&(I.down('KeyW')||I.down('KeyS')));
   const camp=s.pieces.filter(b=>dist(b,p.position)<4&&Math.abs(b.y-p.position.y)<3);
   const floor=this.art.hutFloor,insideHut=Math.abs(p.position.x-floor.center.x)<floor.half.x
    &&Math.abs(p.position.z-floor.center.z)<floor.half.z&&Math.abs(p.position.y-floor.top)<1.4;
   this.rainSheltered=insideHut||camp.some(b=>['B02','B06','B17'].includes(b.id))||p.mode==='boat'&&p.camMode==='first';
-  climate(s,dt,{swimming:p.mode==='swim',rain:this.sea.conditions.rain>.16,hour:a.settings.timeOfDay,
+  climate(s,simDt,{swimming:p.mode==='swim',rain:this.sea.conditions.rain>.16,hour:a.settings.timeOfDay,
    roof:this.rainSheltered,shade:this.rainSheltered,fire:camp.some(b=>['B04','B20'].includes(b.id))});
   if(s.stamina<1){I.keys.delete('ShiftLeft');I.keys.delete('ShiftRight');}
   if(s.air<25&&!this.lowAir){this.lowAir=true;this.book.feedback('氧气快没了。按住空格上浮，或沿白绳找气穴。');}
   if(s.air>50)this.lowAir=false;
   if(s.lampUntil&&s.lampUntil-s.clock<30&&this.warnLamp!==s.lampUntil){this.warnLamp=s.lampUntil;this.book.feedback('灯油只够半分钟，先找返程标记。');}
   if(s.lampUntil&&s.clock>s.lampUntil){a.localLights.toggleFlashlight(false);s.lampUntil=0;}
-  if(!s.health){if(p.mode==='boat')p.leaveHelm();const c=s.camp||s.checkpoint||{x:-4,z:528};this.move(c.x,c.z);s.health=60;s.air=100;s.water=Math.max(38,s.water);s.food=Math.max(38,s.food);this.book.feedback('你在安全落脚点醒来，日志和物资都还在。');}
+  if(!s.health){if(p.mode==='boat')p.leaveHelm();const c=s.camp||s.checkpoint||{x:-4,z:528};this.move(c.x,c.z);
+   const night=s.lostNight(a.settings.timeOfDay);a.settings.timeOfDay=night.timeOfDay;
+   this.book.feedback('你在安全落脚点醒来，'+(night.timeOfDay>6&&night.timeOfDay<9?'已是第二天清晨':'已经过去半天')+'。'+(night.spoiled?'身上的生肉和生鱼变质了，':'')+'日志和物资都还在。');}
   this.timer+=dt;this.saveTimer+=dt;
   if(this.timer>.25){this.timer=0;s.survey(p.position.x,p.position.z);this.art.streamNear(p.position.x,p.position.z);this.trackPilotage();this.book.refresh();}
   if(this.saveTimer>4){this.saveTimer=0;this.save();}

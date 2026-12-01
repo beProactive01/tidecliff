@@ -62,9 +62,28 @@ export const f = ( x ) => {
 
 };
 
+// Imported leaf cards share this lighting without binding the procedural wind/LOD resources.
+export const leafLightingModule = new ShaderModule( {
+	name: 'leafLighting',
+	deps: [ commonModule ],
+	code: /* wgsl */`
+// Leaf translucency: sunlight transmitted through the leaf when it is lit from behind (relative
+// to the viewer). The lighting model multiplies it by the shadowed light colour, so leaves in
+// shadow (behind a hill at sunset, inside the canopy) don't glow.
+fn vegTranslucency( albedo: vec3f, N: vec3f, strength: f32, P: vec3f ) -> vec3f {
+	let V = normalize( frame.cameraPos - P );
+	let L = frame.sunDir;
+	let back = sat( dot( -N, L ) );
+	let forward = pow( sat( dot( -V, L ) ), 3.0 ) * 0.7 + 0.3;
+	let tint = albedo * vec3f( 1.25, 1.45, 0.55 ) + vec3f( 0.012, 0.018, 0.0 );
+	return tint * ( back * forward * strength ) * ( 1.0 - frame.night );
+}
+`,
+} );
+
 export const vegModule = new ShaderModule( {
 	name: 'veg',
-	deps: [ commonModule, lodFadeModule ],
+	deps: [ leafLightingModule, lodFadeModule ],
 	uniforms: vegParams,
 	bindings: {
 		vegDetail: { texture: () => getDetailTexture() },
@@ -152,18 +171,6 @@ fn vegLodDither( base: vec3f, lodRange: vec3f, pixel: vec2f ) -> bool {
 	let fadeIn = select( 1.0, smoothstep( x * ( 1.0 - VEG_LOD_BAND / 2.0 ), x * ( 1.0 + VEG_LOD_BAND / 2.0 ), d ), x > 0.0 );
 	let fadeOut = select( 0.0, smoothstep( y * ( 1.0 - VEG_LOD_BAND / 2.0 ), y * ( 1.0 + VEG_LOD_BAND / 2.0 ), d ), lodRange.z - y < 0.05 );
 	return t < fadeIn && t >= fadeOut;
-}
-
-// Leaf translucency: sunlight transmitted through the leaf when it is lit from behind (relative
-// to the viewer). The lighting model multiplies it by the shadowed light colour, so leaves in
-// shadow (behind a hill at sunset, inside the canopy) don't glow.
-fn vegTranslucency( albedo: vec3f, N: vec3f, strength: f32, P: vec3f ) -> vec3f {
-	let V = normalize( frame.cameraPos - P );
-	let L = frame.sunDir;
-	let back = sat( dot( -N, L ) );
-	let forward = pow( sat( dot( -V, L ) ), 3.0 ) * 0.7 + 0.3;
-	let tint = albedo * vec3f( 1.25, 1.45, 0.55 ) + vec3f( 0.012, 0.018, 0.0 );
-	return tint * ( back * forward * strength ) * ( 1.0 - frame.night );
 }
 
 struct VegPlant {

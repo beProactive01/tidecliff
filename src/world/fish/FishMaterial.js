@@ -196,7 +196,7 @@ function swimVertex( batch, fade ) {
 	let pattern = floor( r2.w );
 	let env = ( u * u * 0.85 + 0.08 ) * ( smoothstep( 0.0, 0.25, u ) * 0.7 + 0.3 );
 	let bend = r2.z * ( u * u );
-	let eagle = pattern == ${ PT( 'eagleRay' ) };
+	let eagle = pattern == ${ PT( 'eagleRay' ) } || pattern == ${ PT( 'manta' ) };
 	let off = fishSwimOffset( r2.x, d, p, env, r2.y, bend, eagle );
 	p += off;
 	// the fish's own motion since the last frame (position change + swimming wave): motion vectors
@@ -720,6 +720,18 @@ ${ prop ? /* wgsl */`
 	s.normal = perturbNormalByHeight( in.P, in.N, dhdx, dhdy, 1.0 );
 	// translucencyNode: lightColor * albedo * transl * 0.5 (the engine multiplies by the light)
 	s.translucency = c * ( transl * 0.5 );
+${ prop ? '' : /* wgsl */`
+	// Diffuse return from the sunlit water and the reef beneath small tropical swimmers.
+	let tropical = pat == ${ PT( 'clownfish' ) } || pat == ${ PT( 'butterflyfish' ) }
+		|| pat == ${ PT( 'chromis' ) } || pat == ${ PT( 'grunt' ) } || pat == ${ PT( 'tang' ) }
+		|| pat == ${ PT( 'parrot' ) } || pat == ${ PT( 'sergeant' ) } || pat == ${ PT( 'wrasse' ) };
+	if ( tropical && in.P.y < frame.seaLevel ) {
+		let day = smoothstep( .02, .46, frame.sunDir.y ) * ( 1.0 - smoothstep( .06, .62, frame.night ) );
+		let fill = day * exp( -.062 * ( frame.seaLevel - in.P.y ) );
+		s.envIntensity *= 1.0 + fill * .72;
+		s.translucency += c * fill * select( .08, .17, isFin );
+	}
+` }
 ${ prop ? '\ts.clearcoat = coat;\n\ts.clearcoatRoughness = 0.2;\n' : '' }`;
 
 }

@@ -406,7 +406,12 @@ fn shadeSurface( s: Surface, P: vec3f, V: vec3f, pixel: vec2f ) -> vec3f {
 		// per-material key-light multiplier (the former TerrainLightingModel: heightfield hill shadow)
 		lightColor *= materialSunModulation( P, N );
 #endif
+#if FOLIAGE_TRANSMISSION
+		// Bias the receiver towards the sun so a thin sheet cannot shadow its own transmission.
+		let geomN = select( N, -N, dot( N, L ) < 0.0 && any( s.translucency > vec3f( 0.0 ) ) );
+#else
 		let geomN = N;
+#endif
 		var shadow = 0.0;
 		if ( any( lightColor > vec3f( 0.0 ) ) ) {
 #if REFRACTION_CLIP
