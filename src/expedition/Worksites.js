@@ -1,36 +1,44 @@
 import {landings} from './Trails.js';
+import {wildlifeClues} from './Route.js';
 import {Mesh,Vector3,Color,BufferGeometry,Float32BufferAttribute} from '../engine/index.js';
 import {KitBuilder,LAYER,Shapes,place} from '../game/StallKit.js';
 import {standard} from '../materials/Materials.js';
 const tau=Math.PI*2;
 function paint(art,kit,x,z,y=art.ground(x,z),yaw=0){return art.mesh(kit.build(),x,y,z,yaw);}
+// Fixed piers and stair supports reach the bed at the foot of each post, including on slopes.
+function pile(art,kit,x,z,y,yaw,dx,dz,top,width){
+ const c=Math.cos(yaw),s=Math.sin(yaw);
+ const bottom=Math.min(top-.08,art.ground(x+c*dx+s*dz,z-s*dx+c*dz)-y-.12);
+ kit.box(width,top-bottom,width,place(dx,(top+bottom)/2,dz),{layer:LAYER.DECK});
+}
 export function dressWorksites(art){
  const kit=()=>new KitBuilder(art.kit,173),plank=(k,w,h,d,x,y,z,layer=LAYER.DECK)=>k.box(w,h,d,place(x,y,z),{layer});
  for(const d of landings()){
   const K=kit();
   for(let i=0;i<42;i++)plank(K,2.0,.12,.27,0,-.06,-1+i*.285);
   for(const t of [0,3,6,9])for(const x of [-.88,.88]){
-   plank(K,.16,3.8,.17,x,-1.1,t);
+   pile(art,K,d.x,d.z,1.05,d.yaw,x,t,.8,.17);
    if(t<9)K.rope([new Vector3(x,.7,t),new Vector3(x,.47,t+1.5),new Vector3(x,.7,t+3)],.016);
   }
   K.prop('wooden_lantern_01',place(-.85,.81,0,0,0,0,.75));
   K.prop('lifebuoy',place(.88,.46,1.1,0,Math.PI/2,0,.8));paint(art,K,d.x,d.z,1.05,d.yaw);
   art.box(d.x+d.dx*4.7,1.00,d.z+d.dz*4.7,2,.16,12,d.yaw,true,false);
   for(let j=1;j<=5;j++)art.box(d.x-d.dx*(1+j*.39),1.01-j*.13,d.z-d.dz*(1+j*.39),1.5,.22,.55,d.yaw,true,false);
-  const ramp=kit();for(let j=1;j<=5;j++)plank(ramp,1.5,.16,.42,0,-j*.13,-1-j*.39);paint(art,ramp,d.x,d.z,1.05,d.yaw);
+  const ramp=kit();
+  for(let j=1;j<=5;j++){
+   plank(ramp,1.5,.16,.42,0,-j*.13,-1-j*.39);
+   for(const side of [-.6,.6])pile(art,ramp,d.x,d.z,1.05,d.yaw,side,-1-j*.39,-j*.13-.08,.13);
+  }
+  paint(art,ramp,d.x,d.z,1.05,d.yaw);
   art.points.push({...d,kind:'dock',y:1.05});
  }
- for(const [id,x,z,name,detail,hoof] of [
-  ['hare',9,500,'草边的双行足印','附近有兔子。它们喜欢躲在矮树丛里。',false],
-  ['boar',-123,-225,'塌围栏旁的拱痕','野猪来这里拱过土。沿沟往上走就是旧梯田。',true],
-  ['goat',-682,852,'岩沿的蹄印','山羊从这里绕到背风坡。',true],
-  ['octopus',-32,2021,'断桅旁堆叠的空壳','壳上有新鲜碎边，浮绳在船底一侧被拖弯。沿浮绳外侧经过能避开巢穴。',false]
- ]){
+ for(const clue of wildlifeClues){
+  const {id,x,z}=clue,hoof=id==='tracks-boar'||id==='tracks-goat';
   for(let j=0;j<7;j++){const xx=x+Math.sin(j*.95)*.22+j*.23,zz=z+j*.43,K=kit();
    for(const side of [-1,1])K.geometry(Shapes.sphere(.073),place(side*.049,.005,side*.061,0,0,0,hoof?1:.72),{layer:LAYER.PLAIN,color:[.18,.13,.07]});
    const holder=paint(art,K,xx,zz);holder.scale.y=.16;
   }
-  art.points.push({id:'tracks-'+id,x,y:art.ground(x,z),z,name,detail,kind:'track'});
+  art.points.push({...clue,y:art.ground(x,z)});
  }
  const bridge=(x,z,yaw,L)=>{
   const h=Math.max(art.ground(x-Math.sin(yaw)*L/2,z-Math.cos(yaw)*L/2),art.ground(x+Math.sin(yaw)*L/2,z+Math.cos(yaw)*L/2))+.35;
@@ -39,7 +47,7 @@ export function dressWorksites(art){
    art.box(x+local*Math.sin(yaw),h+sag(f),z+local*Math.cos(yaw),1.54,.14,L/count+.13,yaw,true,false);}
   for(const side of [-.8,.8]){
    const pts=[];for(let i=0;i<=12;i++){const f=i/12,local=(f-.5)*L;pts.push(new Vector3(side,sag(f)+.98,local));K.rope([new Vector3(side,sag(f),local),new Vector3(side,sag(f)+.98,local)],.011);}
-   K.rope(pts,.028);for(const end of [-1,1])plank(K,.17,2.5,.18,side,-.02,end*L/2);
+   K.rope(pts,.028);for(const end of [-1,1])pile(art,K,x,z,h,yaw,side,end*L/2,1.23,.18);
   }
   paint(art,K,x,z,h,yaw);
  };
@@ -53,10 +61,13 @@ export function dressWorksites(art){
   for(let j=0;j<=12;j++)for(let i=0;i<=10;i++){const u=i/10,v=j/12;positions.push((u-.5)*w*(1+v*.24),h*(1-v),.22*Math.sin(v*3.14)+.055*Math.sin(u*16+v*5));uv.push(u,v);if(i&&j){const q=j*11+i;idx.push(q-12,q-1,q,q-12,q,q-11);}}
   const g=new BufferGeometry();g.setAttribute('position',new Float32BufferAttribute(positions,3));g.setAttribute('uv',new Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
   const m=new Mesh(g,flow);m.position.set(x,art.ground(x,z)+.04,z);art.app.scene.add(m);
-  art.asset('boulder',x,z-1.5,.4,[w*1.2,h*1.2,2.8],m.position.y-.2);
+  art.asset('boulder',x,z-1.5,.4,[w*1.2,h*1.2,2.8],Math.min(m.position.y,art.ground(x,z-1.5))-.2);
  };
  falls(1301,-525,4.4,1.45);falls(1305,-525,3.65,1.08);
  const gear=kit();for(let i=0;i<12;i++){const t=tau*i/12;gear.box(.1,.17,.16,place(.50*Math.cos(t),1.1+.50*Math.sin(t),0,0,0,t),{layer:LAYER.TIN});}
+ plank(gear,.22,1.16,.22,0,.58,-.21);
+ plank(gear,.14,.14,.36,0,1.1,-.10,LAYER.TIN);
+ for(const tilt of [0,Math.PI/2])gear.box(.89,.055,.08,place(0,1.1,0,0,0,tilt),{layer:LAYER.TIN});
  gear.geometry(Shapes.torus(.44,.065,10,32),place(0,1.1,0),{layer:LAYER.TIN});paint(art,gear,-101,-248);
  const dockline=kit();dockline.rope([new Vector3(0,0,0),new Vector3(2,-1,4),new Vector3(5,-2,9)],.038,[.88,.73,.21]);paint(art,dockline,39,39,-.5);
  art.asset('cold-war-bunker-corridor-straight',30,49,Math.PI/2,1,art.ground(30,49));
@@ -65,9 +76,15 @@ export function dressWorksites(art){
  for(const [x,z] of [[25,54],[33,47]]){art.asset('boulder',x-2.5,z,.4,[2.7,3,2.5]);art.asset('boulder',x+2.5,z,2,[2.7,3,2.5]);}
  art.slipLayers=[];
  for(let phase=0;phase<4;phase++){const K=kit();
-  if(phase===0){plank(K,.22,.23,4.7,0,.35,0);for(let j=-2;j<=2;j++)plank(K,1.69,.12,.11,0,.55,j*.74);}
+  if(phase===0){
+   for(const dz of [-1.65,1.65]){
+    plank(K,1.2,.16,.23,0,.16,dz);
+    for(const dx of [-.47,.47])pile(art,K,45,-61,art.ground(45,-61),0,dx,dz,.12,.17);
+   }
+   plank(K,.22,.23,4.7,0,.35,0);for(let j=-2;j<=2;j++)plank(K,1.69,.12,.11,0,.55,j*.74);}
   if(phase===1)for(const x of [-.82,.82])for(let k=0;k<3;k++)plank(K,.09,.15,4.3-k*.14,x,.52+k*.14,0);
-  if(phase===2){K.coil(.1,.76,.53,.26,5,.021);K.prop('wooden_bucket_01',place(-.18,.68,-.53,0,0,0,.76));}
+  if(phase===2){for(const dz of [-.53,.53])plank(K,1.64,.10,.65,0,.64,dz);
+   K.coil(.10,.69,.53,.26,5,.021);K.prop('wooden_bucket_01',place(-.18,.69-K.bounds('wooden_bucket_01').min[1]*.76,-.53,0,0,0,.76));}
   if(phase===3)plank(K,.1,.88,.47,0,.38,2.09,LAYER.PAINTED);
   art.slipLayers.push(paint(art,K,45,-61));
  }
@@ -91,10 +108,10 @@ export function dressCaves(art,caves){
    const tower=4.2;for(const dx of [-1.6,1.6])beam(.19,tower,.22,dx,tower/2,0);beam(3.6,.22,.26,0,tower,0);
    rope([[0,tower,0],[.08,2.2,.15],[.12,.25,.24]],.055);kit.coil(.2,.15,.31,.33,6,.04);
    for(let j=0;j<25;j++){const a=j*.22,dx=3.35*Math.cos(a),dz=3.35*Math.sin(a),h=.17*j;
-    kit.box(1.45,.16,.94,place(dx,h,dz,-a),{layer:LAYER.DECK});floor(dx,dz,h,1.45,.16,.94,-a);}
-   beam(2.9,.18,1.3,1.55,4.04,-1.36);floor(1.55,-1.36,4.04,2.9,.18,1.3);
-   art.points.push({id:'shaft-hoist',name:'沿井架吊索升降',kind:'hoist',x:x+.1,y:base,z:z+.24,top:false},
-    {id:'shaft-hoist-top',name:'沿井架吊索返回',kind:'hoist',x:x+1.55,y:base+4.18,z:z-1.36,top:true});
+    kit.box(1.45,.16,.94,place(dx,h,dz,-a),{layer:LAYER.DECK});pile(art,kit,x,z,base,0,dx,dz,h-.08,.17);floor(dx,dz,h,1.45,.16,.94,-a);}
+   beam(2.9,.18,1.3,1.55,4.04,-1.36);for(const dx of [.4,2.7])pile(art,kit,x,z,base,0,dx,-1.36,3.95,.2);floor(1.55,-1.36,4.04,2.9,.18,1.3);
+   art.points.push({id:'shaft-hoist',name:'拉着绳子上去',kind:'hoist',x:x+.1,y:base,z:z+.24,top:false},
+    {id:'shaft-hoist-top',name:'拉着绳子下去',kind:'hoist',x:x+1.55,y:base+4.18,z:z-1.36,top:true});
   }else if(index===2){
    for(let i=0;i<15;i++)beam(i%3?.14:.31,.039,.035,-1.35,.18+i*.14,1.32,LAYER.PAINTED);
    beam(.15,2.4,.15,-1.35,1.14,1.36);rope([[-3,.4,3],[-.4,.29,4],[3,.49,3.2]]);
@@ -102,10 +119,10 @@ export function dressCaves(art,caves){
    const deep=index===7;
    const bottom=Math.max(2,-base+.12);for(const dx of [-3.7,3.8]){rope([[dx,.16,-2],[dx+.18,bottom*.44,-2.1],[dx,bottom,-2.15]],.034);kit.prop('lifebuoy',place(dx,bottom,-2.15,0,1.57,0,.64));}
    rope([[-3.7,.4,-2],[0,.27,1.1],[3.8,.4,-2]],.037);
-   if(deep){art.asset('shipwreck-bow',x+8,z+3,-.7,.62,base);art.asset('treasure-chest',x-2.1,z+1.8,.47,.60,base);}
+   if(deep){art.asset('shipwreck-bow',x+8,z+3,-.7,.62);art.asset('treasure-chest',x-2.1,z+1.8,.47,.60);}
   }else if(index===4){
-   for(let j=0;j<12;j++){const h=.21+j*.16;beam(1.3,.12,.43,-2.45,h,(j-5)*.41);floor(-2.45,(j-5)*.41,h,1.3,.12,.43);}
-   kit.prop('wooden_bucket_01',place(-1.7,.12,1.6));rope([[-2.98,1.18,-2.4],[-2.98,1.94,0],[-2.98,3.02,2.4]]);
+   for(let j=0;j<12;j++){const h=.21+j*.16;beam(1.3,.12,.43,-2.45,h,(j-5)*.41);pile(art,kit,x,z,base,0,-2.45,(j-5)*.41,h-.06,.16);floor(-2.45,(j-5)*.41,h,1.3,.12,.43);}
+   kit.prop('wooden_bucket_01',place(-1.7,art.ground(x-1.7,z+1.6)-base-kit.bounds('wooden_bucket_01').min[1],1.6));rope([[-2.98,1.18,-2.4],[-2.98,1.94,0],[-2.98,3.02,2.4]]);
   }else if(index===5){
    for(const dx of [-3.4,0,3.4]){for(const side of [-1,1])beam(.20,2.9,.25,dx+side*1.44,1.4,2.2,LAYER.DECK,side*.04);beam(3.2,.27,.28,dx,2.81,2.2);}
    for(let j=0;j<5;j++)for(let i=0;i<9;i++){const a=(i+.45*(j%2))*.61;kit.box(.36,.19,.39,place(2+Math.cos(a)*.93,.14+j*.2,-1.9+Math.sin(a)*.93,-a),{layer:LAYER.WALL,color:[.62,.32,.20]});}

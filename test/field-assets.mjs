@@ -5,12 +5,35 @@ import {parseGLB} from '../src/engine/loaders/GLTF.js';
 import {fieldList} from '../src/expedition/FieldList.js';
 import {vaults} from '../src/expedition/Vaults.js';
 const root=new URL('../public/models/tidecliff/',import.meta.url),sources=JSON.parse(await readFile(new URL('SOURCES.json',root)));
+const surfaceFiles=new Map();
+for(const family of ['worksite','dock']){
+ for(const [name,sha] of Object.entries(sources[family+'_finishes'].maps))surfaceFiles.set(family+'/'+name,sha);
+}
+const sharedSurfaces=new Set();
 for(const f of (await readdir(root)).filter(f=>f.endsWith('.glb'))){
  const buf=await readFile(new URL(f,root));
  assert.equal(createHash('sha256').update(buf).digest('hex'),sources.files[f],f);
  const m=parseGLB(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength));assert(m.roots.length);for(const im of m.images)assert(['image/png','image/jpeg','image/webp'].includes(im.mimeType),f);
- for(const group of m.meshes)for(const p of group){assert.equal(p.mode,4,f);assert(p.attributes.NORMAL&&p.attributes.POSITION,f);}
+ for(const image of m.images){
+  if(!image.uri)continue;
+  if(sharedSurfaces.has(image.uri))continue;
+  sharedSurfaces.add(image.uri);
+  const pixels=await readFile(new URL(image.uri,root));
+  assert.equal(createHash('sha256').update(pixels).digest('hex'),surfaceFiles.get(image.uri),image.uri);
+ }
+ for(const group of m.meshes)for(const p of group){
+  assert.equal(p.mode,4,f);assert(p.attributes.NORMAL&&p.attributes.POSITION,f);
+  const color=m.materials[p.material]?.pbrMetallicRoughness?.baseColorTexture;
+  if(!color||!surfaceFiles.has(m.images[m.textures[color.index].source].uri))continue;
+  const uv=p.attributes.TEXCOORD_0.array;
+  for(let i=0;i<p.indices.length;i+=3){
+   const a=p.indices[i]*2,b=p.indices[i+1]*2,c=p.indices[i+2]*2;
+   const area=(uv[b]-uv[a])*(uv[c+1]-uv[a+1])-(uv[b+1]-uv[a+1])*(uv[c]-uv[a]);
+   assert(Math.abs(area)>1e-8,`Collapsed material UV on ${f}, triangle ${i/3}`);
+  }
+ }
 }
+assert.equal(sharedSurfaces.size,surfaceFiles.size);
 assert.equal(fieldList.length,83);assert.equal(new Set(fieldList.map(s=>s[1])).size,83);
 for(const v of vaults)assert(v.cells.length>=6&&v.cells.some(c=>c.open.length>2));
 console.log('World meshes, texture formats, asset hashes, field roster and underground floor plans passed.');
@@ -124,7 +147,7 @@ assert.equal(createHash('sha256').update(coat).digest('hex'),sources.files['boar
  const {Scene,Vector3}=await import('../src/engine/index.js');
  const {LAYER}=await import('../src/game/StallKit.js');
  const art=new Scenery({scene:new Scene()});art.kit={material:{}};
- const slope={normalAt:(x,z,out)=>out.set(-.45,1,.3).normalize()};
+ const slope={heightAt:(x,z)=>5+.45*(x-10)-.3*(z-20),normalAt:(x,z,out)=>out.set(-.45,1,.3).normalize()};
  for(const prop of ['drift','shells','gravel','reeds','fruit']){
   const geo=art.prop('gather',prop),{position,normal,aLayer}=geo.attributes;
   assert.equal(art.prop('gather',prop),geo);

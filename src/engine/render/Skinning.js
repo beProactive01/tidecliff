@@ -357,7 +357,7 @@ export class SkinnedModel {
 	}
 
 	// dt = 0: evaluate without motion (a new clip / teleport: no motion vectors)
-	update( dt ) {
+	update( dt, editPose ) {
 
 		if ( dt === 0 ) this._first = true;
 		this._held = false;
@@ -394,12 +394,12 @@ export class SkinnedModel {
 		let W = 0;
 		for ( const l of this.layers ) W += l.weight;
 		if ( W > 1e-4 ) for ( const l of this.layers ) l.weight /= W;
-		this._pose();
+		this._pose( editPose );
 
 	}
 
 	// evaluate the blended pose, world matrices and joint matrices; upload
-	_pose() {
+	_pose( editPose ) {
 
 		const N = this.nodeCount, acc = this._acc, tmp = this._tmp;
 		for ( let i = 0; i < N; i ++ ) {
@@ -464,6 +464,7 @@ export class SkinnedModel {
 
 		}
 
+		editPose?.();
 		this.applyLocalPose();
 
 	}

@@ -48,7 +48,7 @@ const PRESET = {
 };
 
 // sky-pro "high" quality
-const QUALITY = { historyDivisor: 2, lattice: 4, maxSteps: 256, lightTaps: 6, stepMeters: 25, fullLightingAlpha: 0.5, lightReuseSteps: 3, historyWeight: 0.9 };
+const QUALITY = { lattice: 4, maxSteps: 256, lightTaps: 6, stepMeters: 25, fullLightingAlpha: 0.5, lightReuseSteps: 3, historyWeight: 0.9 };
 
 const PANO_W = 512, PANO_H = 160; // same mapping as sky/Clouds.js (elevation -4..90 deg, v = sqrt)
 const PANO_LATTICE = 4; // 1/16 of the panorama per frame
@@ -702,7 +702,7 @@ fn scHistoryAt( uv: vec2f, size: vec2f ) -> vec4f {
 	return value / ( dot( weights, vec4f( 1.0 ) ) + bottomWeight );
 }
 fn scFreshHistoryWeight( color: vec4f, depth: f32 ) -> f32 {
-	let retain = select( mix( 0.25, 0.65, smoothstep( 8.0, 30.0, depth ) ), 0.25, color.a < 0.0001 );
+	let retain = select( mix( 0.22, 0.50, smoothstep( 8.0, 30.0, depth ) ), 0.25, color.a < 0.0001 );
 	return min( scf.temporal.x, retain ) * ( 1.0 - scf.temporal.y );
 }
 fn scResolve( pixel: vec2u, color: vec4f, depth: f32, carriedDepth: f32, cost: f32, weight: f32 ) {
@@ -785,9 +785,11 @@ fn main( @builtin( global_invocation_id ) id: vec3u, @builtin( local_invocation_
 	if ( valid ) {
 		let history = clamp( scHistoryAt( previous.xy, vec2f( size ) ), low, high );
 		let motionPixels = length( ( previous.xy - uv ) * vec2f( size ) );
-		historyFraction = select( 1.0, scFreshHistoryWeight( central, currentDepth ), fresh );
-		color = mix( color, history, historyFraction );
 		let expectedDepth = length( world - scf.previousPosition.xyz ) * 0.001;
+		let depthMatch = abs( oldMeta.y - expectedDepth ) < max( 0.12, expectedDepth * 0.15 );
+		historyFraction = select( 1.0, scFreshHistoryWeight( central, currentDepth ), fresh );
+		if ( !depthMatch && motionPixels > 0.5 ) { historyFraction = min( historyFraction, 0.25 ); }
+		color = mix( color, history, historyFraction );
 		if ( ! fresh && ( motionPixels <= 0.5 || abs( oldMeta.y - expectedDepth ) < max( 0.001, expectedDepth * 0.15 ) ) ) {
 			carriedDepth = oldMeta.y;
 		}
@@ -856,8 +858,10 @@ ${ MAIN } {
 
 		const q = QUALITY;
 		const scale = this.resolutionScale;
-		this.sourceWidth = Math.max( 1, Math.ceil( w * scale / q.historyDivisor / q.lattice ) );
-		this.sourceHeight = Math.max( 1, Math.ceil( h * scale / q.historyDivisor / q.lattice ) );
+		// Keep the economy preset at half history resolution; resolve more cloud detail at normal scales.
+		const historyDivisor = scale <= .5 ? 2 : scale < .95 ? 1.5 : 1.25;
+		this.sourceWidth = Math.max( 1, Math.ceil( w * scale / historyDivisor / q.lattice ) );
+		this.sourceHeight = Math.max( 1, Math.ceil( h * scale / historyDivisor / q.lattice ) );
 		this.historyWidth = this.sourceWidth * q.lattice;
 		this.historyHeight = this.sourceHeight * q.lattice;
 		this.source.resize( this.sourceWidth, this.sourceHeight );
@@ -886,9 +890,12 @@ ${ MAIN } {
 		if ( cov !== this._lastCoverage ) {
 
 			S.shell.value[ 3 ] = cov;
+			// Weather eases coverage every frame. Only a cut warrants discarding a whole sampling cycle.
+			if ( Math.abs( cov - this._lastCoverage ) > .08 ) {
+				this.historyValid = false;
+				this.panoWarm = true;
+			}
 			this._lastCoverage = cov;
-			this.historyValid = false;
-			this.panoWarm = true;
 
 		}
 

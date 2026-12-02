@@ -298,6 +298,8 @@
 
 ## 群岛热带林地
 
+游戏版在香蕉和海里康的颜色、法线贴图上烘焙了叶脉。下表保留原件校验值，游戏文件的校验值见同目录的 `SOURCES.json`。
+
 下列 tevy 模型采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)，项目模型位于 `assets/models/tropical/`。远景树冠使用同一模型渲染的透明图。
 
 | 模型 | 原件 | SHA-256 |
@@ -397,3 +399,7 @@
 ## 南岸摆渡船
 
 船体沿用项目原有的 `lagoon_outrigger.glb`。船漆底图由 OpenAI ImageGen 为本项目生成，原图位于 `tools/props/ferry-paint-source.jpg`（SHA-256 `40089774e3a67d320d6da5b072ab7e334abb1294c8ced36267b16836e17671d8`）。三色船漆、凹凸和粗糙度来自同一张底图。棚布、编绳护舷和 UV 由 `tools/props/finish-ferry.py` 生成。
+
+The bamboo, salt-rusted iron, pitted limestone and oxidised copper finishes on the starter hut, outrigger, pier, salt works, bulkhead and rain mill use original Saltwater Days artwork generated with OpenAI ImageGen. The source sheet and the repeat/normal/roughness bake are in `tools/props/worksite-source.jpg` and `tools/props/bake-worksite-maps.py`. The glTF files reference the shared textures in `worksite/`; file hashes are recorded in `SOURCES.json`.
+
+The pier, outrigger, salt works and starter hut share original weathered timber and coir textures. The outrigger also has a woven marine canvas and plaited rope fenders. These images were generated for Saltwater Days with OpenAI ImageGen. The source sheet is `tools/props/dock-source.jpg`; the texture bake, rigging unwrap and material assignments are in `tools/props/finish-dock.py`.

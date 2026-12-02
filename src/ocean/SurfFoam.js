@@ -345,7 +345,7 @@ fn surfFoamShading( a: SurfFoamArgs ) -> SurfFoamInfo {
 	var thinPat = 0.0; var thinK = 0.0;
 	var bubPat = 0.0; var bubK = 0.0;
 	// surf look near the beach, the default whitecap look offshore
-	let surf = smoothstep( 7.0, 3.0, a.depth ) * shoreSimInside( shoreSimUvOf( xz ) );
+	let surf = smoothstep( 7.0, 3.0, a.depth );
 	if ( surf > 0.0 && coverage > 0.04 ) {
 
 		// flow of the water here, from the shore simulation (along the local wave direction)

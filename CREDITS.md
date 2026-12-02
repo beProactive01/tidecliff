@@ -107,6 +107,8 @@ The browser build uses the models, textures and detail levels listed in
 [model credits and adaptation notes](public/models/tidecliff/CREDITS.md) for their
 sources, including material inherited from the earlier Tidecliff prototype.
 
+The five field equipment models share original timber, flint, coir, enamel and rubber textures. [Texture sources, bake and hashes](public/textures/weapons/CREDITS.md)
+
 ## Shore gathering props and emergency sleeping mat
 
 The driftwood, scallop valves, flint, sedges, berry shrubs and woven sleeping mat are original, code-generated geometry in [ShoreFinds.js](src/expedition/ShoreFinds.js). Their wood grain, flint surface and rush weave are procedural materials in [StallKit.js](src/game/StallKit.js).

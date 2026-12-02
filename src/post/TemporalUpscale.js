@@ -32,12 +32,16 @@ const CLR = [ 0, 0, 0, 0 ];
 // blur (see the resolve).
 // FSR2's reactive and transparency masks are not used. The water surface (it moves on its own and its
 // motion vectors only carry the camera's) keeps its history through the disocclusion test.
-// Jitter: FSR2's Halton (2, 3) with 8 x (output / input)^2 phases, driven by the post chain:
+// Jitter: a centered eight-sample pattern by default, with Halton (2, 3) for other phase counts:
 // PostFX.beginFrame() takes jitter() for the frame's camera (setFrameCamera) and endFrame() calls
 // clearViewOffset() to advance it. The history is ping-ponged (the resolve writes the other target).
 // Inputs: beauty (internal res, getter), the scene's reversed-Z depth, velocity (uv motion, current -
 // previous, y down: history uv = uv - velocity), water mask (g = 1 on water surface pixels), the
 // exposure (a storage buffer, times frame.exposure: FSR2's thresholds are in display-referred units).
+
+// Eight strata in both axes; positions in sixteenths of one input pixel.
+// Opposite sides of narrow lines are sampled within the same cycle.
+const JITTER_8 = [ [ 1, -3 ], [ -1, 3 ], [ 5, 1 ], [ -3, -5 ], [ -5, 5 ], [ -7, -1 ], [ 3, 7 ], [ 7, -7 ] ];
 
 function halton( index, base ) {
 
@@ -99,17 +103,11 @@ export class TemporalUpscale {
 		//  staticKeep: still pixels keep their history unless the local luma changed (0 = FSR2)
 		//  lockThreshold: luma ratio under which a neighbour counts as similar to the centre (FSR2 1.05)
 		this.settings = this.uniforms.fields;
-		// jitter phases, the anti-aliasing sample count (0: FSR2's 8 x (output / input)^2; 4 here, the
-		// UI's default); debug view (DEBUG_VIEWS index)
-		this.jitterPhaseOverride = 4;
-		// jitter amplitude (1: the full pixel, FSR2; less: steadier sub-pixel detail, less anti-aliasing;
-		// 0.5 here: the distant deck boards shimmered at the full pixel)
-		this.jitterScale = 0.5;
-		// jitter amplitude while the camera moves (times jitterScale): in motion the jitter's frame to
-		// frame change of sub-pixel detail (distant plank gaps hit on one frame, missed on the next) adds
-		// to the motion's own and flickers, while the motion already moves the samples over the pixels.
-		// Full amplitude from still up to ~0.1 m or ~0.03 degrees per frame, this from ~0.6 m/s walking.
-		this.jitterMoving = 0.35;
+		// At eight phases the complete cycle samples a pixel symmetrically. The
+		// moving camera already supplies some coverage, so use a narrower pattern.
+		this.jitterPhaseOverride = 8;
+		this.jitterScale = .95;
+		this.jitterMoving = .22;
 		this._camMotion = 0;
 		this._camPrev = null;
 		this.debugView = 0;
@@ -179,7 +177,9 @@ export class TemporalUpscale {
 		const i = this._jitterIndex % phases;
 		const k = this.jitterScale * ( 1 + ( this.jitterMoving - 1 ) * this._cameraMotion() );
 		this.jitterNow = k; // (the UI shows it)
-		const jx = ( halton( i + 1, 2 ) - 0.5 ) * k, jy = ( halton( i + 1, 3 ) - 0.5 ) * k;
+		const point = phases === 8 ? JITTER_8[ i ] : null;
+		const jx = ( point ? point[ 0 ] / 16 : halton( i + 1, 2 ) - .5 ) * k;
+		const jy = ( point ? point[ 1 ] / 16 : halton( i + 1, 3 ) - .5 ) * k;
 		this._jitterOffset.value.set( jx, jy );
 		return [ jx, jy ];
 
@@ -322,10 +322,14 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 	var closestDepth = 2.0;
 	var closestPositionTexel = vec2i( 0 );
 	var farthestDepth = -1.0;
+	var centerDepth = 0.;
+	var depthSum = 0.;
 	for ( var y = -1; y <= 1; y++ ) {
 		for ( var x = -1; x <= 1; x++ ) {
 			let neighbor = closestTap + vec2i( x, y );
 			let depth = taauDepthAt( neighbor );
+			depthSum += depth;
+			if ( x == 0 && y == 0 ) { centerDepth = depth; }
 			if ( depth < closestDepth ) {
 				closestDepth = depth;
 				closestPositionTexel = neighbor;
@@ -347,7 +351,7 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		trackCenter = foregroundMotion.z > 1.5 || max( length( foregroundMotion.xy * outSize ), length( centerMotion.xy * outSize ) ) > 0.65;
 		if ( trackCenter ) {
 			motion = centerMotion;
-			sampleDepth = taauDepthAt( closestTap );
+			sampleDepth = centerDepth;
 		}
 	}
 	let velocity = motion.xy;
@@ -552,6 +556,24 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		let up = taauToYCoCg( taauTonemap( taauFromYCoCg( upsampled ) ) );
 		let hi = taauToYCoCg( taauTonemap( taauFromYCoCg( historyColor ) ) );
 		outColor = taauTonemapInverse( taauFromYCoCg( mix( hi, up, alpha ) ) );
+
+		// Planar depth is affine in screen space, so its 3x3 mean equals the
+		// centre. A relative discontinuity identifies near and distant silhouettes
+		// without classifying a gently sloping, textured deck as an object edge.
+		let silhouette = abs( depthSum / 9. - centerDepth ) > max( 2e-6, ( 1. - closestDepth ) * .012 );
+		if ( silhouette && !trackCenter && hrVelocity < .8 && motion.z < .5 && !isWater && depthClip == 0. && !speck ) {
+			// Samples on opposite sides of an opaque edge measure coverage. Blend
+			// their radiance before tone mapping, giving the nearest actual sample
+			// more weight when it falls inside the reconstructed output pixel.
+			let offset = abs( ( vec2f( closestTap ) + .5 + taau.jitterOffset - pIn ) / downscale );
+			let centered = 1. - smoothstep( .4, .85, max( offset.x, offset.y ) );
+			let current = mix( upsampled, samples[ 4 ], .9 * centered );
+			let coverageAlpha = min( alpha, mix( .10, .38, smoothstep( .015, .45, hrVelocity ) ) );
+			let edgeColor = taauFromYCoCg( mix( clamp( historyColor, aabbMin, aabbMax ), current, coverageAlpha ) );
+			let keep = ( 1. - smoothstep( .4, .8, hrVelocity ) ) * ( 1. - smoothstep( .85, .99, luminanceDiff ) );
+			outColor = mix( outColor, edgeColor, keep );
+			alphaOut = mix( alpha, coverageAlpha, keep );
+		}
 
 		// A dithered silhouette alternates between leaf and background. Average radiance
 		// across both while stationary, then hand back to the normal motion response.

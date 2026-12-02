@@ -126,11 +126,12 @@ export class Harvest {
   if(state.harvest?.[node.id]?.spent||Math.hypot(p.x-node.x,p.z-node.z)>3.5||Math.abs(p.y-node.y)>3.7)return;
   if(performance.now()<(this.nextHit||0))return;
   const before=state.harvest?.[node.id];
-  book.feedback(state.strike(node));
-  if(before===state.harvest?.[node.id])return;
+  const message=state.strike(node),after=state.harvest?.[node.id];
+  if(before===after||after.spent)book.feedback(message);
+  if(before===after)return;
   this.nextHit=performance.now()+320;this.swing=node.tool;
   this.animate();
-  if(state.harvest[node.id].spent)node.deplete();
+  if(after.spent)node.deplete();
   this.game.save();
  }
 }

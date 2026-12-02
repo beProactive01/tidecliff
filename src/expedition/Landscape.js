@@ -32,7 +32,7 @@ function headlands(art){
     [x,y,z,yaw,[width,height,1.65]],
     [x-dz*width*15-dx*3,y-.85,z+dx*width*15-dz*3,yaw+.15,[width*.52,height*.63,1.35]]
    ];
-   art.stream.push({args:['coastal_cliff_02',x,z],range:2200,load:()=>modelBatch(art,'coastal_cliff_02',patches,true)});
+   art.stream.push({args:['coastal_cliff_02',x,z],placements:patches,range:2200,load:()=>modelBatch(art,'coastal_cliff_02',patches,true)});
    art.box(x,y+height*2,z,24*width,height*5.7,4.4,yaw);
   }
  }
@@ -121,7 +121,7 @@ export function detailLandscape(art){
    occupied.push({x,z,size});if(!groups.has(id))groups.set(id,[]);
    groups.get(id).push([x,y-.05*size,z,angle,size]);
   }
-  for(const [id,items] of groups)art.stream.push({args:[id,cx,cz],range:43,load:()=>modelBatch(art,id,items)});
+  for(const [id,items] of groups)art.stream.push({args:[id,cx,cz],placements:items,surface:'reef',range:43,load:()=>modelBatch(art,id,items)});
  }
  plantLandingThickets(art,islands,modelBatch);
  const groves=[
@@ -141,7 +141,7 @@ export function detailLandscape(art){
    }else batches[i%3?'sward':'meadow'].push([x,art.ground(x,z),z,angle,.65+(i%5)*.14]);
   }
   for(const [id,positions] of Object.entries(batches))if(positions.length)
-   art.stream.push({args:[id,cx,cz],range:36,load:()=>modelBatch(art,id,positions)});
+   art.stream.push({args:[id,cx,cz],placements:positions,range:36,load:()=>modelBatch(art,id,positions)});
  }
  for(const a of islands.filter(q=>q.height>=70)){
   for(let j=0;j<4;j++){

@@ -1,8 +1,14 @@
 import {apparatus,operationFor} from './FieldOperations.js';
-import {story} from './Story.js';
+import {endingText,previousStory,reefSurveyText,story} from './Story.js';
+import {refreshSavedJournal} from './SavedJournal.js';
+import {weapons,weaponRecipes,equippedWeapon,selectWeapon} from './Weapons.js';
 import catalog from './Catalog.js';
 import {route} from './Route.js';
-export const names={...catalog.names,carpentry_wood:'木材',carpentry_flint:'燧石',old_cloth:'旧布',cut_stone:'石块',boiled_water:'饮用水',island_capture_tool:'渔网',trip_food:'干粮',air_kit:'补气包',depth_spool:"待校准的测深卷盘",sounding_lead:"测深铅绳",survey_crank:"方轴摇柄",stone_pick:"石镐",copper_ore:"孔雀石矿",iron_ore:"赤铁矿",zhou_letter:'阿棠的信',copper_key:'盐仓铜钥匙',gearbox:'主灯齿轮匣',seaweed:'海藻',signal_plate:'失事船信号片',meat:'猎物鲜肉',roast_meat:'烤肉',spoiled_food:'腐坏的食物',salt_lettuce:'盐生菜'};
+import {beginFirstFerry,firstFerryActive} from './FirstFerry.js';
+export const names={...catalog.names,carpentry_wood:'木材',carpentry_flint:'燧石',old_cloth:'旧布',cut_stone:'石块',boiled_water:'饮用水',island_capture_tool:'渔网',trip_food:'干粮',air_kit:'补气包',depth_spool:"刻度掉了的测深绳",sounding_lead:"测深绳",survey_crank:"方头摇柄",stone_pick:"石镐",copper_ore:"孔雀石矿",iron_ore:"赤铁矿",zhou_letter:'阿棠的信',copper_key:'盐仓铜钥匙',gearbox:'主灯齿轮匣',seaweed:'海藻',signal_plate:'失事船信号片',meat:'猎物鲜肉',roast_meat:'烤肉',spoiled_food:'腐坏的食物',salt_lettuce:'盐生菜'};
+Object.assign(names,{rope:'绳子',clay_bowl:'陶碗',raw_water:'没煮的水',flippers:'脚蹼',dive_bag:'潜水袋',warm_cloth:'保暖布',food_kit:'干粮袋',track_note:'足迹笔记',tide_note:'潮水笔记',boat_kit:'修船包'});
+for(const weapon of Object.values(weapons))names[weapon.id]=weapon.name;
+names.arrow='箭';
 export const stations={hand:'随身',fire:'火塘',bench:'工具台',forge:'锻修台',optics:'光学台',stove:'煮灶',slip:'船架'};
 export const format=items=>Object.entries(items||{}).map(([k,v])=>(names[k]||k)+' ×'+v).join('、');
 const shoreBlueprints=new Set(['B03','B05','B07','B08']);
@@ -18,7 +24,7 @@ for(const [id,name,cost,tier,size,station] of [
  ['B35','信标修复',{lens_mount:1,copper_block:1},5,[1.2,3,1.2]],
  ['B40','陷阱',{rope:1,plant_fiber:3,carpentry_wood:2},1,[.8,.5,.8]]]) pieces.push({id,name,cost,tier,size,station,rest:['ground']});
 pieces.sort((a,b)=>a.id.localeCompare(b.id));
-export const recipeList=[...catalog.recipes,
+export const recipeList=[...catalog.recipes,...weaponRecipes,
  {id:'Z01',out:'copper_block',n:1,at:'forge',tier:3,cost:{copper_ore:2,driftwood:2}},
  {id:'Z02',out:'workshop_iron',n:2,at:'forge',tier:3,cost:{iron_ore:2,driftwood:2}},
  {id:'W16p',out:'stone_pick',n:1,at:'hand',tier:0,cost:{carpentry_flint:3,carpentry_wood:2,rope:1}}].sort((a,b)=>a.id.localeCompare(b.id));
@@ -46,12 +52,13 @@ export class Voyage {
   this.spoilAt??={};for(const k of Object.keys(perishable))if(this.bag?.[k]>0&&!(this.spoilAt[k]>this.clock))this.spoilAt[k]=this.clock+perishable[k];
   // Replace exact legacy passages in old saves, leaving choices and custom notes intact.
   for(const [id,newText] of Object.entries(story)){
-   const old=catalog.notes[id]?.replace(/回车继续$/,'');
-   if(!old)continue;
+   const old=[catalog.notes[id]?.replace(/回车继续$/,''),previousStory[id]].filter(Boolean);
+   if(!old.length)continue;
    const key=({chapter1:'harbor_lamp',stay:'ending',rescue:'ending'})[id]||id;
-   if(this.known[key]===old)this.known[key]=newText;
-   for(const j of this.journal)if(j.text===old)j.text=newText;
+   if(old.includes(this.known[key]))this.known[key]=newText;
+   for(const j of this.journal)if(old.includes(j.text))j.text=newText;
   }
+  refreshSavedJournal(this);
  }
  explored(x,z){return !!this.seen[Math.floor(x/20)+','+Math.floor(z/20)];}
  resourceStatus(p){
@@ -89,34 +96,48 @@ export class Voyage {
  require(cost){return '还需 '+format(Object.fromEntries(Object.entries(cost).map(([k,v])=>[k,Math.max(0,v-(this.bag[k]||0))]).filter(([,v])=>v)));}
  visit(p,choice){
   if(this.has(p.id))return {text:this.known[p.id]};
+  if(p.id==='harbor'&&firstFerryActive(this))return {text:'渡船还没靠岸。可以捞箱子，也可以到高处摇铃。'};
   if(p.chapter>=0 && this.target?.id!==p.id&&p.surveyEarly){
    this.evidence??={};
-   if(!this.evidence[p.id]){this.evidence[p.id]=p.detail;this.journal.push({title:'勘察 · '+p.name,text:p.detail});}
-   return {recorded:true,text:p.detail+'　已记入日志。'};
+   if(!this.evidence[p.id]){this.evidence[p.id]=p.detail;this.journal.push({title:p.name,text:p.detail});}
+   return {recorded:true,text:p.detail+'\n先把这事记下来。'};
   }
-  if(p.chapter>=0 && this.target?.id!==p.id)return {text:'这里的设备尚未准备好。当前线索在「'+(this.target?.name||'航海日志')+'」。'};
+  if(p.chapter>=0 && this.target?.id!==p.id)return {text:this.target?'这里先等等。接下来要做的是「'+this.target.name+'」。':'这里的事已经办完了。'};
   if(p.ending&&this.ending!==p.ending)return {text:'这艘船的值班记录还没有开始。'};
-  if(p.ending&&p.needs.some(id=>!this.has(id)))return {text:'先读前一站的签收记录。'};
-  if(p.project&&p.needs.some(id=>!this.has(id)))return {text:'先去日志里标出的上一站。'};
-  if(p.needs?.some(id=>!this.has(id)))return {text:'还有现场线索要找。去看看附近的水站、雨尺、滤床，或漂瓶上的回信地址。'};
+  if(p.ending&&p.needs.some(id=>!this.has(id)))return {text:'先去上一处看看。'};
+  if(p.project&&p.needs.some(id=>!this.has(id)))return {text:'先去看上一处。位置记在任务里了。'};
+  if(p.needs?.some(id=>!this.has(id)))return {text:'先去看看之前留下的线索。'};
   if(p.id==='cut_route'&&!p.alternate&&!this.pieces.some(b=>b.id==='B25'&&Math.hypot(b.x+71,b.z+193)<5))
-   return {text:'桥面已断。用九根漂木修好老桥，或沿东侧干渠绕到另一列木钉。'};
+   return {text:'桥断了。带九根漂木来修桥，或者沿东边的干水沟绕过去。'};
   if(p.tool&&!this.bag[p.tool])return {text:'需要带上'+names[p.tool]+'。'};
-  if(p.camp&&!['B02','B04'].every(id=>this.pieces.some(b=>b.id===id)))return {text:'在港边采集，按 B 编绳、制火绒，再搭简易棚和火塘。'};
+  if(p.camp&&!['B02','B04'].every(id=>this.pieces.some(b=>b.id===id)))return {text:'先在港边找材料，打开制作做绳子和火绒。然后盖个简易棚，再搭个火塘。'};
+  if(p.id==='tang'&&!this.saltRescue)return {text:'盐场的人还没出来。先去找阿棠。'};
   if(!this.enough(p.cost))return {text:this.require(p.cost)};
   const op=operationFor(p);
-  if(op&&!apparatus(this,op).ready)return {text:'先在现场校准设备。'};
+  if(op&&!apparatus(this,op).ready)return {text:'先把这里的设备调好。'};
   if(p.choices&&choice===undefined)return {question:p.question,choices:p.choices};
   if(p.choices&&(!Number.isInteger(choice)||choice<0||choice>=p.choices.length))return {text:'请选择一项。'};
-  if(p.answer!==undefined && choice!==p.answer)return {text:'没对上。按 J 查看线索，再试一次。'};
+  if(p.answer!==undefined && choice!==p.answer)return {text:'没对上。去任务记录里看看刚才读到的字。'};
   this.transfer(p.cost,-1);this.transfer(p.gift);
   let text=p.detail||p.name;
-  if(p.id==='zhou'){this.zhou=choice===0?'letter':'struggle';text=choice===0?'老周看完信，把齿轮匣交给你。':'你拿到了齿轮匣。老周转身走了。';}
+  if(p.id==='slip'){
+   this.borrowedBoat=choice===0;
+   if(this.borrowedBoat){this.hull=55;text='你解开旧艇的缆绳。船在长栈桥尽头，跟着红灯往盐叶岛开。';}
+   else text='船匠帮你把船支了起来。先把船底的梁装好。';
+  }
+  if(p.id==='launch')this.hull=100;
+  if(p.id==='zhou'){
+   this.zhou=choice===0?'letter':'struggle';
+   text=choice===0?'老周看完信，把齿轮匣递给你。「本子我得留着，你把这几个名字抄走吧。」'
+    :'齿轮匣拿到了。老周带着名单走了，你手里只剩船长记下的那些事。';
+  }
   if(p.id==='reef_survey'){
    delete this.chartDraft;
-   text='已将旧航道改标为浅礁。新图上的深水线绕过了礁脊。';
+   text=reefSurveyText;
   }
-  if(p.id==='ending'){this.ending=choice===0?'rescue':'stay';text=story[this.ending];}
+  if(p.id==='ending'){
+   this.ending=choice===0?'rescue':'stay';text=endingText(this);
+  }
   if(['harbor_lamp','ridge_lamp','tang','shen','west_book','east_staff'].includes(p.id))this.checkpoint={x:p.x+1.25,z:p.z+1.25};
   this.known[p.id]=text;this.journal.push({title:p.name,text});this.tier=Math.max(this.tier,p.tier||0);
   const alternate={F01:'log',F08:'parts'}[p.id];
@@ -124,10 +145,16 @@ export class Voyage {
   if(p.chapter>=0||alternate===this.target?.id&&alternate){
    if(alternate===this.target?.id)this.known[alternate]=text;
    this.step++;
+   if(p.id==='slip'&&this.borrowedBoat){
+    // Preserve the route indices used by existing saves and unlock sailing.
+    this.step=route.findIndex(site=>site.id==='launch')+1;
+    this.known.launch=text;
+   }
    while(this.target&&(this.target.surveyEarly||this.target.id==='log')&&this.evidence?.[this.target.id]){
     const next=this.target;this.known[next.id]=this.evidence[next.id];this.tier=Math.max(this.tier,next.tier||0);this.step++;
    }
   }
+  if(p.id==='bell')beginFirstFerry(this);
   return {done:true,text:text+(p.gift?'　取得 '+format(p.gift):'')};
  }
  gather(p){
@@ -138,16 +165,16 @@ export class Voyage {
    if(p.gift.berries)this.lesson.picked=true;
   }
   this.found??={};const first=!this.found[p.id];this.found[p.id]=1;
-  const gift=supplyGift(p,first);this.transfer(gift);
-  if(gift.carpentry_wood&&this.bag.axe&&this.workTool('axe'))this.transfer({carpentry_wood:2});
-  if(gift.wet_clay&&this.bag.shovel&&this.workTool('shovel'))this.transfer({wet_clay:1});
+  const gift={...supplyGift(p,first)};this.transfer(gift);
+  if(gift.carpentry_wood&&this.bag.axe&&this.workTool('axe')){this.transfer({carpentry_wood:2});gift.carpentry_wood+=2;}
+  if(gift.wet_clay&&this.bag.shovel&&this.workTool('shovel')){this.transfer({wet_clay:1});gift.wet_clay++;}
   if(gift.raw_water&&this.bag.waterskin)this.waterCharge=3;
   this.cool[p.id]=this.clock+(first?(p.regrow||2880):Math.max(p.regrow||0,1440));
-  return '取得 '+format(gift)+'。'+(p.supply&&!first?'这里已被取过大半，':'')+this.resourceStatus(p)+'。';
+  return '取得 '+format(gift);
  }
  strike(node){
   const tool=node.tool;
-  if(!this.bag[tool])return '需要'+names[tool]+'，可在行囊里随身制作。';
+  if(!this.bag[tool])return '得有'+names[tool]+'。打开制作就能做。';
   this.harvest??={};
   const prior=this.harvest[node.id];
   if(prior?.spent)return '此处已经采尽。';
@@ -158,37 +185,48 @@ export class Voyage {
   this.harvest[node.id]={hits,spent};
   if(!spent)return node.action+'　'+hits+'/'+node.hits;
   this.transfer(node.gift);
-  return node.action+'完成，取得 '+format(node.gift);
+  return format(node.gift);
  }
  workTool(id){
   this.wear??={};if((this.wear[id]||0)>=16)return false;
-  this.wear[id]=(this.wear[id]||0)+1;return true;
+  this.wear[id]=(this.wear[id]||0)+1;
+  if(weapons[id]&&this.wear[id]>=weapons[id].wear&&this.bag[id]>1){this.bag[id]--;this.wear[id]=0;}
+  return true;
  }
  craft(r,at){
   if(r.tier>this.tier)return '需要 G'+r.tier+' 图纸。';
   if(r.at!=='hand'&&!at.includes(r.at))return '需要靠近'+stations[r.at]+'。';
-  if(r.id==='R07'&&!this.bag.clay_bowl)return '先在火塘烧一只陶钵。';
+  if(r.id==='R07'&&!this.bag.clay_bowl)return '先在火塘烧一只陶碗。';
   const {cost,out}=this.recipeFor(r);
   if(!this.enough(cost))return this.require(cost);
   if(this.lesson&&r.out==='rope')this.lesson.tied=true;
   if(this.lesson&&r.out==='axe')this.lesson.axe=true;
-  this.transfer(cost,-1);if(this.wear?.[out]>=16)this.wear[out]=0;this.transfer({[out]:r.n});return '制成 '+format({[out]:r.n});
+  const firstWeapon=weapons[out]&&this.weaponSlot===undefined&&!equippedWeapon(this);
+  this.transfer(cost,-1);
+  if(this.wear?.[out]>=16){
+   if(weapons[out]&&this.bag[out]>0)this.bag[out]--;
+   this.wear[out]=0;
+  }
+  this.transfer({[out]:r.n});
+  if(firstWeapon)this.weaponSlot=out;
+  return '制成 '+format({[out]:r.n});
  }
  build(p,pose){
   if(!pose || pose.err || !Number.isFinite(pose.x+pose.y+pose.z+pose.yaw))return '选一处稳固的落点。';
   if(this.tier<p.tier)return '尚未解锁图纸。';
+  if(p.id==='tang'&&!this.saltRescue)return {text:'盐场的人还没出来。先去找阿棠。'};
   if(!this.enough(p.cost))return this.require(p.cost);
   if(this.lesson&&p.id==='B01')this.lesson.camped=true;
   const obj={...pose,id:p.id,uid:++this.serial,stock:{}};this.transfer(p.cost,-1);this.pieces.push(obj);return obj;
  }
  relocate(b,pose){
-  if(!this.pieces.includes(b)||b.locked||this.pieces.some(v=>v.support===b.uid))return '构件已锁定或承托着其他构件。';
+  if(!this.pieces.includes(b)||b.locked||this.pieces.some(v=>v.support===b.uid))return '这个已经锁住了，或上面还压着东西。';
   if(!pose||pose.err||![pose.x,pose.y,pose.z,pose.yaw].every(Number.isFinite))return '落点无效。';
   Object.assign(b,pose);return b;
  }
  remove(b){
-  if(!this.pieces.includes(b)||b.locked)return '构件已经移除或锁定。';
-  if(this.pieces.some(p=>p.support===b.uid))return '先拆上层构件。';
+  if(!this.pieces.includes(b)||b.locked)return '这个已经拆掉了，或还锁着。';
+  if(this.pieces.some(p=>p.support===b.uid))return '先拆上面的东西。';
   if(b.drying)return '请先取下晾架上的食物。';
   if(Object.values(b.stock).some(n=>n>0))return '先取出存放的物品。';
   this.pieces=this.pieces.filter(p=>p.uid!==b.uid);
@@ -197,6 +235,7 @@ export class Voyage {
  }
  use(k){
   if(!(this.bag[k]>0))return '背包里没有'+(names[k]||k)+'。';
+  if(weapons[k]){selectWeapon(this,k);return '';}
   const fx={berries:[15,3],fish_cooked:[33,0],roast_meat:[36,0],roast_plant:[30,0],boiled_water:[0,40],water_soup:[8,35,5],trip_food:[40,15],warm_cloth:[0,0,20],air_kit:[0,0,0,100],salt_lettuce:[20,4]}[k];
   if(!fx)return '制作或做任务时会用到。';
   if(this.lesson&&k==='berries')this.lesson.ate=true;

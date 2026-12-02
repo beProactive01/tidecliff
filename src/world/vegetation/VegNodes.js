@@ -76,7 +76,8 @@ fn vegTranslucency( albedo: vec3f, N: vec3f, strength: f32, P: vec3f ) -> vec3f 
 	let back = sat( dot( -N, L ) );
 	let forward = pow( sat( dot( -V, L ) ), 3.0 ) * 0.7 + 0.3;
 	let tint = albedo * vec3f( 1.25, 1.45, 0.55 ) + vec3f( 0.012, 0.018, 0.0 );
-	return tint * ( back * forward * strength ) * ( 1.0 - frame.night );
+	// The key light already carries the moon's much lower intensity at night.
+	return tint * ( back * forward * strength );
 }
 `,
 } );

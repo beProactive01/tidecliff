@@ -1,6 +1,8 @@
 // OceanFFT: displacement / derivative maps + timing.  node test/ocean-fft.mjs [outDir]
 import './headless.mjs';
+import assert from 'node:assert/strict';
 import { GPU } from '../src/engine/gpu/GPU.js';
+import { readBuffer } from '../src/engine/gpu/Readback.js';
 import { G } from '../src/engine/render/Frame.js';
 import { OceanFFT } from '../src/ocean/OceanFFT.js';
 import { readFloatTexture, writeFloatPNG, stats } from './ocean-util.mjs';
@@ -18,6 +20,14 @@ for ( let f = 0; f < 120; f ++ ) {
 }
 
 await GPU.queue.onSubmittedWorkDone();
+// A weather spectrum rebuild should not erase foam from the previous frame.
+fft.foam.write( new Float32Array( [ .5 ] ) );
+fft.local.windSpeed += 2;
+fft.updateSpectrumUniforms();
+GPU.beginFrame();
+fft.update( 1 / 60 );
+GPU.submit();
+assert( new Float32Array( await readBuffer( fft.foam, 4 ) )[ 0 ] > .45 );
 for ( let c = 0; c < 4; c ++ ) {
 
 	const d = await readFloatTexture( fft.displacementTexture, { layer: c } );

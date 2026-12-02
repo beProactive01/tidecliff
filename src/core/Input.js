@@ -23,11 +23,18 @@ export class Input {
 
 		} );
 		window.addEventListener( 'keyup', ( e ) => this.keys.delete( e.code ) );
-		window.addEventListener( 'blur', () => this.keys.clear() );
+		window.addEventListener( 'blur', () => {
+			this.keys.clear();
+			this.pressed.clear();
+			this.mouseDown = this.rightDown = false;
+		} );
 
 		dom.addEventListener( 'mousedown', ( e ) => {
 
-			if ( e.button === 0 ) this.mouseDown = true;
+			if ( e.button === 0 ) {
+				this.mouseDown = true;
+				if ( this.enabled ) this.pressed.add( 'Mouse0' );
+			}
 			if ( e.button === 2 ) this.rightDown = true;
 
 		} );

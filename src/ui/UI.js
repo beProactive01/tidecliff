@@ -2193,7 +2193,7 @@ export class UI {
 				<p class="tw-start-subtitle" lang="en">Saltwater Days</p>
 				<div class="tw-start-paths">
 					<button type="button" class="tw-start-cta" data-mode="beginner">
-						<strong>新手开局</strong><small>采集、制作、扎营</small>
+						<strong>新手开局</strong><small>从求救信开始，带生存指引</small>
 					</button>
 					<button type="button" class="tw-start-cta" data-mode="story">
 						<strong>剧情开局</strong><small>去木屋取信</small>

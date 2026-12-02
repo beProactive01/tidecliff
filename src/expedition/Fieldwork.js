@@ -2,6 +2,7 @@ import {updateReefTurtle} from './RiggedFauna.js';
 import {refuge,finishChase,advanceDistant,shoreActivity} from './Ecology.js';
 import {fieldList} from './FieldList.js';
 import {fieldModel} from './FieldModels.js';
+import {equippedWeapon} from './Weapons.js';
 import {fishTypes} from './ReefLife.js';
 const area={
  shallows:[14,554],lagoon:[-20,552],wreck:[-29,2027],village:[42,-157],forest:[-83,-165],
@@ -25,6 +26,9 @@ const forage=new Map([[32,60],[43,66],[44,69],[45,67],[47,74],[48,74],[49,74],[5
 const patches=[[32,60,'first'],[36,52,'springs'],[41,47,'ridge'],[29,26,'lagoon'],[44,43,'forest'],[57,43,'ridge']];
 const aquatic=i=>i<=31||i>=75;
 const near=(x,z,p)=>Math.hypot(x-p.x,z-p.z);
+const gamePrey={
+ 43:{height:.25,radius:.30,hp:22},44:{height:.62,radius:.53,hp:49},45:{height:.80,radius:.52,hp:46}
+};
 const groundHoppers=new Set([36,37,38,52]);
 const waders=new Set([54,55]);
 const flightHeight={53:15,54:6,55:4,56:1.8,57:22,58:6};
@@ -48,6 +52,8 @@ export class Fieldwork{
   this.add(40,14.5,512,'南滩花径',0,false);
   this.add(46,-3.0,533,'南滩潮线',0,false);
   this.add(44,-125,-228,'废梯田',0,true);this.add(29,-29,2027,'沉桅深窟',0,true);
+  this.add(44,-78,-150,'白墙港林道',0,true);
+  this.actor.at(-1).story='cave';
   game.state.populations??={};
   const fish=this.app.reef.fish;fish.unavailable=index=>(game.state.populations[fish.populationKey(index)]||0)>game.state.clock;
  }
@@ -87,6 +93,7 @@ export class Fieldwork{
  update(dt){
   this.elapsed+=dt;updateReefTurtle(this,dt,this.app.player.position);
   for(const a of this.actor){
+   if(this.game.encounter.point?.actor===a)continue;
    if(!a.obj?.visible||!a.motion)continue;
    const {sleeping,len,airborne,grounded,fromX,fromZ,started,duration}=a.motion,id=a.id,t=this.elapsed;
    const obj=a.obj,blend=1-Math.exp(-dt*18);
@@ -155,9 +162,10 @@ export class Fieldwork{
   const record=(id,x,y,z,action,reach,extra)=>{
    if(near(x,z,p)<=reach)list.push({id:'wild-'+id,name:action+fieldList[id][1],creature:true,species:id,x,y,z,reach,...extra});
   };
-  const actors=this.actor;
+  const actors=this.actor,weapon=equippedWeapon(s);
   if(this.nextRegion===undefined||s.clock>=this.nextRegion){advanceDistant(s,actors,prey,night,hr,p);this.nextRegion=s.clock+5;}
   for(const a of actors){
+   if(game.encounter.point?.actor===a)continue;
    const d=near(a.hx,a.hz,p),id=a.id;
    if(d>65){a.wasVisible=false;a.present=false;if(a.obj)a.obj.visible=false;continue;}
    if((s.populations[a.serial]||0)>s.clock){a.wasVisible=false;a.present=false;if(a.obj)a.obj.visible=false;continue;}
@@ -169,6 +177,12 @@ export class Fieldwork{
    if(bat&&sleeping){a.wasVisible=false;a.present=false;a.obj.visible=false;continue;} // Out of sight in a canopy or a cave roost.
    const tideAction=shoreActivity(id,.46*Math.sin(s.clock/84));
    const danger=near(a.x,a.z,p);let tx=a.hx,tz=a.hz;
+   const restUntil=a.boss?Math.max(a.restUntil||0,s.cool['encounter-'+a.serial]||0):0;
+   if(a.story&&s.target?.id===a.story&&danger<5.4&&Math.abs(p.y-a.y)<1.8&&!game.encounter.point
+    &&!s.has('encounter-'+a.serial)&&s.clock>=restUntil){
+    a.obj.position.set(a.x,a.y,a.z);a.obj.visible=true;a.motion=null;
+    game.encounter.begin({boss:true,species:id,actor:a},0);return;
+   }
    if(id===landCrab){
     // Hold the retreat point until the player leaves the home patch.
     if(d>4&&danger>3.6)a.crabRetreat=null;
@@ -179,10 +193,14 @@ export class Fieldwork{
    }
    if(stationary){a.mode=id>=76?'礁面附着':id>=59?'沿光生长':'潮池觅食';}
    else if(sleeping){const cover=refuge(a);tx=cover.x;tz=cover.z;a.mode='在掩体里休息';}
-   else if(a.boss&&s.clock<(a.restUntil||0)){a.mode='返回领地深处';}
+   else if(a.boss&&s.clock<restUntil){a.mode='返回领地深处';}
+   else if(a.hurtUntil>s.clock){
+    const away=Math.max(.01,danger);
+    tx=a.x+(a.x-p.x)*4/away;tz=a.z+(a.z-p.z)*4/away;a.mode='受惊逃开';
+   }
    else if(a.boss&&danger<7){
     a.alert=(a.alert||0)+step;a.mode=a.alert<1.65?'抬头示警':'短距离驱离';
-    if(a.alert>1.65&&d<8&&Math.abs(p.y-a.y)<1.8){tx=p.x;tz=p.z;if(danger<2&&s.clock>a.cool){s.health=Math.max(2,s.health-9);a.cool=s.clock+5;game.book.feedback('退到视线以外或登上岩台，领地动物会停追。');}}
+    if(a.alert>1.65&&d<8&&Math.abs(p.y-a.y)<1.8){tx=p.x;tz=p.z;if(danger<2&&s.clock>a.cool){s.health=Math.max(2,s.health-9);a.cool=s.clock+5;game.encounter.hurtFlash=.2;}}
    }else if(id===landCrab&&a.crabRetreat){
     ({x:tx,z:tz}=a.crabRetreat);a.mode='退向掩体';
    }else if(danger<(id===43?7:id===44?5:2.4)){
@@ -251,8 +269,8 @@ export class Fieldwork{
     const angle=v=>Math.max(-.53,Math.min(.53,Math.atan(v)));
     a.pitch=-angle(slope(sn*span,cs*span));a.bank=angle(slope(cs*span,-sn*span));
    }
-   if(a.boss)record(id,a.x,a.y,a.z,'靠近',5,{actor:a,boss:true});
-   else if(s.bag.spear&&[43,44,45].includes(id))record(id,a.x,a.y,a.z,'狩猎',3.2,{actor:a});
+   if(a.boss&&s.clock>=restUntil)record(id,a.x,a.y,a.z,'靠近',5,{actor:a,boss:true});
+   else if(!a.boss&&gamePrey[id]&&weapon&&weapon.medium!=='water')record(id,a.x,a.y,a.z,'狩猎',3.2,{actor:a});
   }
   const fish=this.app.reef.fish;
   for(const g of fish.activeGroups){
@@ -270,18 +288,67 @@ export class Fieldwork{
   }
   game.wild=list;
  }
+ *huntTargets(water,range){
+  const s=this.game.state,p=this.app.player.position;
+  if(!water){
+   for(const actor of this.actor){
+    const species=gamePrey[actor.id];
+    if(!species||actor.boss||!actor.present||!actor.obj?.visible||(s.populations[actor.serial]||0)>s.clock)continue;
+    const pos=actor.obj.position||actor;
+    if(near(pos.x,pos.z,p)>range+species.radius)continue;
+    yield {x:pos.x,y:pos.y+species.height,z:pos.z,radius:species.radius,actor,key:actor.serial};
+   }
+   return;
+  }
+  const fish=this.app.reef.fish;
+  for(const group of fish.activeGroups){
+   const species=group.surveyId??fishTypes.indexOf(group.sp.model);
+   if(species<0||species>20)continue;
+   for(let index=group.offset;index<group.offset+group.count;index++){
+    const k=index*3,x=fish.pos[k],y=fish.pos[k+1],z=fish.pos[k+2];
+    const radius=Math.max(.12,Math.min(.55,(fish.size?.[index]||.42)*.32));
+    if(near(x,z,p)<=range+radius&&!fish.unavailable(index))yield {x,y,z,radius,index,key:fish.populationKey(index),species};
+   }
+  }
+ }
+ hitPrey(target,damage){
+  const g=this.game,s=g.state,a=target.actor;
+  if((s.populations[target.key]||0)>s.clock)return;
+  if(a){
+   if(!a.present||!a.obj?.visible)return;
+   const hp=a.hurtUntil>s.clock?a.huntHp:gamePrey[a.id].hp;
+   a.huntHp=Math.max(0,hp-damage);a.hurtUntil=s.clock+20;
+   if(a.huntHp){g.book.feedback(fieldList[a.id][1]+'受伤逃开了。');return;}
+   a.present=false;a.obj.visible=false;
+  }else{
+   const fish=this.app.reef.fish;
+   if(fish.populationKey(target.index)!==target.key||fish.unavailable(target.index))return;
+   fish.panic[target.index]=1;
+  }
+  s.populations[target.key]=s.clock+2880;
+  s.transfer(a?{meat:2,old_cloth:1}:{fish_raw:1});
+  g.wild=g.wild.filter(item=>a?item.actor!==a:item.populationKey!==target.key);
+  g.book.feedback(a?'获得生肉 ×2、旧布 ×1。':'捕到'+fieldList[target.species][1]+'，获得生鱼 ×1。');
+  g.save();
+ }
  interact(p){
   const g=this.game,s=g.state,b=g.book;
   if(p.observation){
    const detail=fieldList[p.species][3];s.evidence??={};
-   if(!s.evidence['field-manta']){s.evidence['field-manta']=detail;s.journal.push({title:'观察 · 蝠鲼',text:detail});}
-   b.feedback('蝠鲼已记入航海日志。');g.save();return;
+   if(!s.evidence['field-manta']){
+    s.evidence['field-manta']=detail;s.journal.push({title:'看到了蝠鲼',text:detail});
+    g.save();b.dialog('蝠鲼',{text:detail});
+   }
+   return;
   }
-  if(p.boss){g.encounter.begin(p,0);return;}
+  if(p.boss){
+   if(s.clock>=Math.max(p.actor.restUntil||0,s.cool['encounter-'+p.actor.serial]||0))g.encounter.begin(p,0);
+   return;
+  }
   if(p.actor){
-   if(!s.bag.spear||s.populations[p.actor.serial]>s.clock)return;
-   if(!s.workTool('spear')){b.feedback('石矛钝了，用养护包修理。');return;}
-   s.populations[p.actor.serial]=s.clock+2880;s.transfer({meat:2,old_cloth:1});b.feedback('获得生肉 ×2、旧布 ×1。');
+   if(s.populations[p.actor.serial]>s.clock)return;
+   g.encounter.startAttack();
+   return;
   }else{
    const fish=g.app.reef.fish;
    const available=()=>s.bag.island_capture_tool&&fish.populationKey(p.fishIndex)===p.populationKey&&!fish.unavailable(p.fishIndex);
@@ -289,12 +356,11 @@ export class Fieldwork{
    b.dialog(fieldList[p.species][1],{question:'网到一条鱼。',choices:['收下','放生']},i=>{
     b.close();
     if(!available())return;
-    if(i===1){fish.panic[p.fishIndex]=1;b.feedback('鱼游走了。');}
+    if(i===1)fish.panic[p.fishIndex]=1;
     else{s.populations[p.populationKey]=s.clock+2880;s.transfer({fish_raw:1});b.feedback('获得生鱼 ×1。');}
     g.wild=g.wild.filter(a=>a!==p);g.save();
    });
    return;
   }
-  g.wild=g.wild.filter(a=>a!==p);g.save();
  }
 }

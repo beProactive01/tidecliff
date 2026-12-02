@@ -191,6 +191,7 @@ fn oceanSampleDisplacementWeighted( xz: vec2f, level: f32, w: vec4f ) -> vec3f {
 	setCascadeSizes( sizes ) {
 
 		this.sizes = sizes.slice( 0, this.cascades );
+		this.resetFoam = true;
 		this.updateSpectrumUniforms();
 
 	}
@@ -368,14 +369,13 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 
 		this.copyH0Kernel = new ComputeKernel( {
 			label: 'Ocean Copy H0',
-			bindings: { h0: rw( this.h0 ), tmp: rw( this.tmp ), foam: rw( this.foam ) },
+			bindings: { h0: rw( this.h0 ), tmp: rw( this.tmp ) },
 			workgroupSize: [ 16, 16, 1 ],
 			code: /* wgsl */`
 @compute @workgroup_size( WG_X, WG_Y, WG_Z )
 fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let idx = gid.z * ${ N * N }u + gid.y * ${ N }u + gid.x;
 	h0[ idx ] = tmp[ idx ];
-	foam[ idx ] = 0.0;
 }`,
 		} );
 
@@ -616,6 +616,15 @@ ${ reduce( 's7', null, 1, 8, t ) }
 	update( dt ) {
 
 		const C = this.cascades;
+
+		// A weather change keeps the foam already on the sea. Only a new tile layout
+		// invalidates the locations stored in the buffer.
+		if ( this.resetFoam ) {
+
+			GPU.getEncoder().clearBuffer( this.foam.getGPU() );
+			this.resetFoam = false;
+
+		}
 
 		if ( this.needsSpectrum ) {
 

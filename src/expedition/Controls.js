@@ -1,5 +1,6 @@
+import {fieldWeapon} from './Weapons.js';
 const defaultPad=['Space','KeyE','KeyR','KeyB','KeyC','ShiftLeft','KeyL','mouse','KeyJ','KeyM'];
-const actions={KeyW:'前进',KeyS:'后退',KeyA:'向左',KeyD:'向右',KeyE:'互动',Space:'跳跃／上浮',KeyC:'下潜／蹲伏',ShiftLeft:'奔跑',KeyR:'鱼竿',KeyM:'海图',KeyJ:'日志',KeyB:'行囊',KeyL:'提灯',KeyT:'旋转构件',KeyX:'取消放置',Digit1:'进食',Digit2:'饮水'};
+const actions={KeyW:'前进',KeyS:'后退',KeyA:'向左',KeyD:'向右',KeyE:'互动／攻击',KeyG:'格挡',Space:'跳跃／上浮',KeyC:'下潜／蹲伏',ShiftLeft:'奔跑',KeyR:'鱼竿',KeyM:'海图',KeyJ:'任务',KeyB:'背包',KeyK:'制作',KeyL:'提灯',KeyT:'旋转构件',KeyX:'取消放置',Digit1:'进食',Digit2:'饮水',Digit3:'切换武器'};
 export class Controls{
  constructor(game){
   this.game=game;this.options=game.state.options??={bindings:{},sensitivity:1,calm:false,steady:false,toggleSprint:false};
@@ -11,8 +12,9 @@ export class Controls{
    if(this.capture&&e.type==='keydown'){e.preventDefault();e.stopImmediatePropagation();const action=this.capture;this.capture=null;if(e.code!=='Escape'){
      const map=this.options.bindings;for(const [physical,target] of Object.entries(map))if(target===action||physical===e.code)delete map[physical];map[e.code]=action;}
     game.book.open('操作');game.save();return;}
-   if(game.book.tab)return;
-   const target=this.options.bindings[e.code];if(target&&target!==e.code){e.preventDefault();e.stopImmediatePropagation();this.event(target,e.type==='keydown');}
+   const target=this.options.bindings[e.code];
+   if(game.book.tab&&(!['KeyJ','KeyB','KeyK','KeyM'].includes(target)||e.target?.matches?.('input, select, textarea, [contenteditable]')))return;
+   if(target&&target!==e.code){e.preventDefault();e.stopImmediatePropagation();this.event(target,e.type==='keydown');}
   };
   window.addEventListener('keydown',remap,true);window.addEventListener('keyup',remap,true);
   this.touchUI();this.layoutTouch();
@@ -63,8 +65,11 @@ export class Controls{
   stick.onpointermove=e=>{if(stick.hasPointerCapture(e.pointerId))move(e);};
   stick.onpointerup=stick.onpointercancel=()=>{for(const code of this.touchKeys)this.event(code,false);this.touchKeys.clear();};
   const keys=document.createElement('div');keys.className='tc-touchkeys';box.append(keys);
-  for(const [label,code] of [['互动','KeyE'],['跳／浮','Space'],['下潜','KeyC'],['鱼竿','KeyR'],['抛／收','mouse']]){
+  for(const [label,code] of [['互动','KeyE'],['格挡','KeyG'],['跳／浮','Space'],['下潜','KeyC'],['鱼竿','KeyR'],['抛／收','mouse']]){
    const b=document.createElement('button');b.textContent=label;keys.append(b);
+   if(code==='KeyE')this.touchInteract=b;
+   if(code==='mouse')this.touchPrimary=b;
+   if(code==='KeyG'){b.hidden=true;this.touchGuard=b;}
    b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);if(code==='mouse')this.game.app.input.mouseDown=true;else this.event(code,true);};
    b.onpointerup=b.onpointercancel=()=>{if(code==='mouse')this.game.app.input.mouseDown=false;else this.event(code,false);};
   }
@@ -80,6 +85,13 @@ export class Controls{
  update(dt){
   const g=this.game;if(!g.active)return;
   this.touch.hidden=!!g.book.tab;
+  const combat=!!g.encounter.target?.canFight;
+  const label=combat?'攻击':'互动';
+  if(this.touchInteract.textContent!==label)this.touchInteract.textContent=label;
+  const primary=fieldWeapon(g)?'攻击':'抛／收';
+  if(this.touchPrimary.textContent!==primary)this.touchPrimary.textContent=primary;
+  this.touchPrimary.hidden=combat;
+  this.touchGuard.hidden=!combat||g.app.player.mode==='swim';
   let pad;try{pad=Array.from(navigator.getGamepads?.()||[]).find(Boolean);}catch{}
   if(pad){
    const buttons=this.options.pad;

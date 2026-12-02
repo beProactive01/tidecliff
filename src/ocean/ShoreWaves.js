@@ -184,7 +184,7 @@ export class ShoreWaves {
 			// fraction of the break depth over which the lip plunges. Also sets how fast the breaking state
 			// changes along a crest whose height varies: wide enough that a broken section joins the clean
 			// face through a shoulder where the lip is still falling (peeling), not a vertical cut
-			breakSpan: [ 'f32', 0.13 ],
+			breakSpan: [ 'f32', 0.15 ],
 			curl: [ 'f32', 1.0 ],
 			runup: [ 'f32', 1.0 ],
 			enabled: [ 'f32', 1.0 ],
@@ -477,8 +477,14 @@ fn shoreBreakDepth( xz: vec2f, dir: vec2f, u: f32, lam: f32, d: f32 ) -> f32 {
 
 // vec3( dir.x, dir.z, exposure ) from the direction texture (bilinear from 4 loads)
 fn shoreDirAt( xz: vec2f ) -> vec3f {
+	let uv = ( xz - shoreP.dirMin ) / shoreP.dirSize;
+	if ( shoreP.dirOn < 0.5 || any( uv < vec2f( 0.0 ) ) || any( uv > vec2f( 1.0 ) ) ) {
+		let dir = terrainShoreSample( xz ).yz;
+		let exposure = length( dir );
+		return vec3f( dir / max( exposure, 1e-4 ), sat( exposure * 1.4 ) );
+	}
 	let res = f32( textureDimensions( shoreDirTex ).x );
-	let fp = ( xz - shoreP.dirMin ) / shoreP.dirSize * res - 0.5;
+	let fp = uv * res - 0.5;
 	let fc = clamp( fp, vec2f( 0.0 ), vec2f( res - 1.001 ) );
 	let i = vec2i( floor( fc ) );
 	let t = fract( fc );
@@ -497,8 +503,7 @@ fn shoreDirAt( xz: vec2f ) -> vec3f {
 fn shoreSurfMedium( xz: vec2f, depth: f32 ) -> ShoreMedium {
 	var k = 0.0;
 	if ( depth < 4.5 && depth > -0.2 ) {
-		var expo: f32;
-		if ( shoreP.dirOn > 0.5 ) { expo = shoreDirAt( xz ).z; } else { expo = sat( length( terrainShoreSample( xz ).yz ) * 1.4 ); }
+		let expo = shoreDirAt( xz ).z;
 		k = smoothstep( 4.5, 1.2, depth ) * smoothstep( -0.2, 0.15, depth ) * expo * shoreP.turbidity * shoreP.enabled;
 	}
 	return ShoreMedium( vec3f( 0.9, 1.0, 0.85 ) * k, vec3f( 0.1, 0.2, 0.62 ) * k );

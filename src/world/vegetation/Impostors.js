@@ -20,7 +20,7 @@ import { canopyModule } from './VegMaterials.js';
 // plane (exact for any view direction, non-uniform instance scale included).
 
 export const OCT_N = 6; // frames per side
-const BLEND_DIST = 100; // m: three-frame blending within, nearest frame beyond
+const BLEND_DIST = [ 85, 135 ]; // m: gradually narrow the blend around neighbouring atlas views
 const THIN = [ 680, 1800 ]; // m: distance range over which the forest is thinned
 const THIN_FRACTION = 0.10; // share of the crowns removed at the far end
 const SHRUB_MAX = 180; // m: shrub impostors are dropped beyond (too small to matter)
@@ -265,25 +265,33 @@ ${ common }
 	let w2 = select( fr.y, 1.0 - fr.y, upper );
 	let variant = vBase + ${ variantOf( 'iDat.w', 'g1Flag' ) };
 	var vA = vec4f( 0.0 ); var vB = vec4f( 0.0 );
-	// near: blend the three frames around the view direction; far: the dominant frame only
-	let blend = length( vegParams.camPos - base ) < ${ f( BLEND_DIST ) };
-	if ( blend ) {
-		let s0 = vegImpSample( i0, O, D, variant, R );
-		let s1 = vegImpSample( i1, O, D, variant, R );
-		let s2 = vegImpSample( i2, O, D, variant, R );
-		vA = s0[ 0 ] * w0 + s1[ 0 ] * w1 + s2[ 0 ] * w2;
-		vB = s0[ 1 ] * w0 + s1[ 1 ] * w1 + s2[ 1 ] * w2;
-	} else {
-		let iMax = select( select( i2, i1, w1 >= w2 ), i0, w0 >= max( w1, w2 ) );
-		let sm = vegImpSample( iMax, O, D, variant, R );
-		vA = sm[ 0 ];
-		vB = sm[ 1 ];
+	// Narrow the angular blend in the distance. A crown on the boundary of two
+	// atlas views keeps both until one clearly wins, even at the lowest AA setting.
+	let crownDistance = length( vegParams.camPos - base );
+	let bary = vec3f( w0, w1, w2 );
+	let peak = max( w0, max( w1, w2 ) );
+	let cutoff = ( peak - 0.15 ) * smoothstep( ${ f( BLEND_DIST[ 0 ] ) }, ${ f( BLEND_DIST[ 1 ] ) }, crownDistance );
+	let retained = max( bary - cutoff, vec3f( 0.0 ) );
+	let weight = retained / dot( retained, vec3f( 1.0 ) );
+	if ( weight.x > 0.0 ) {
+		let sm = vegImpSample( i0, O, D, variant, R );
+		vA += sm[ 0 ] * weight.x;
+		vB += sm[ 1 ] * weight.x;
+	}
+	if ( weight.y > 0.0 ) {
+		let sm = vegImpSample( i1, O, D, variant, R );
+		vA += sm[ 0 ] * weight.y;
+		vB += sm[ 1 ] * weight.y;
+	}
+	if ( weight.z > 0.0 ) {
+		let sm = vegImpSample( i2, O, D, variant, R );
+		vA += sm[ 0 ] * weight.z;
+		vB += sm[ 1 ] * weight.z;
 	}
 	// cross-fade from the near geometry (incoming level of the band around nearDist)
 	let nd = ${ nearDist( 'g1Flag' ) };
-	let fade = smoothstep( nd * ( 1.0 - VEG_LOD_BAND / 2.0 ), nd * ( 1.0 + VEG_LOD_BAND / 2.0 ), length( vegParams.camPos - base ) );
+	let fade = smoothstep( nd * ( 1.0 - VEG_LOD_BAND / 2.0 ), nd * ( 1.0 + VEG_LOD_BAND / 2.0 ), crownDistance );
  // Preserve coarse crown coverage as twig detail becomes subpixel.
- let crownDistance = length( vegParams.camPos - base );
  let edgeCutoff = mix( 0.42, 0.31, smoothstep( 135.0, 720.0, crownDistance ) );
  if ( ! ( vA.w > edgeCutoff && bayer4( in.pixel ) < fade ) ) { discard; }
 

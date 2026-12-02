@@ -125,7 +125,7 @@ export class Player {
 
 	nearBoat() {
 
-		if ( ! this.boat || (this.canBoard && !this.canBoard()) ) return false;
+		if ( ! this.boat ) return false;
 		const bp = this.boat.toWorld( this.boat.model.boardPoint, _v );
 		const d = Math.hypot( bp.x - this.position.x, bp.z - this.position.z );
 		const dy = Math.abs( bp.y - this.position.y );
@@ -143,6 +143,13 @@ export class Player {
 		this.waterMean = this.waterMean === null ? this.waterH : this.waterMean + ( this.waterH - this.waterMean ) * ( 1 - Math.exp( - dt / 4 ) );
 		this.prompt = null;
 		this.gaitSpeed = 0;
+
+		if ( this.mode === 'ferry' ) {
+
+			this.pilotFerry( dt );
+			return;
+
+		}
 
 		if ( this.mode === 'boat' ) {
 
@@ -178,6 +185,7 @@ export class Player {
 		const prevMode = this.mode;
 		if ( this.mode === 'walk' ) this.updateWalk( dt );
 		else this.updateSwim( dt );
+		if ( this.mode === 'deck' ) { this.updateDeck( 0 ); return; }
 
 		// camera. Wading out of your depth, finding your feet again or climbing out on a ladder
 		// changes the eye height: ease the view there (critically damped) instead of jumping
@@ -272,7 +280,25 @@ export class Player {
 		const p = this.position;
 		const old = p.clone();
 		p.addScaledVector( this.velocity, dt );
+		this.combatContact?.( p );
 		this.colliders.resolveCapsule( p, RADIUS, this.crouched?1.15:HEIGHT, 0.4 );
+		// Catch descending feet in the moving hull's local frame, at their actual landing point.
+		const boat = this.boat;
+		if ( boat && this.velocity.y <= 0 && Math.abs( p.x - boat.position.x ) < 6 && Math.abs( p.z - boat.position.z ) < 6 ) {
+			const inverse = _q.copy( boat.quaternion ).invert();
+			const local = _v.copy( p ).sub( boat.position ).applyQuaternion( inverse );
+			const previous = _v2.copy( old ).sub( boat.position ).applyQuaternion( inverse );
+			const lines = boat.model.lines;
+			if ( local.z >= lines.zAft + lines.shell && local.z <= 4 &&
+				Math.abs( local.x ) < lines.halfBreadth( lines.tAtSheerZ( local.z ), lines.deckY ) ) {
+				const top = this.deckGroundAt( local.x, local.z, previous.y + .06 );
+				if ( previous.y >= top - .06 && local.y <= top && this.groundAt( p.x, p.z, old.y + .06 ) < boat.toWorld( _wish.set( local.x, top, local.z ), _fwd ).y ) {
+					local.y = top;
+					this.boardBoat( local );
+					return;
+				}
+			}
+		}
 		const g = this.groundAt( p.x, p.z, p.y + 0.45 );
 		if ( p.y <= g ) {
 
@@ -405,7 +431,7 @@ export class Player {
 		// ladders on the pier: climb out when swimming into them
 		if ( this.colliders.boxes ) {
 
-			for ( const b of this.colliders.boxes ) {
+			for ( const b of this.colliders.boxesNear?.(p.x,p.z) ?? this.colliders.boxes ) {
 
 				if ( b.tag !== 'ladder' ) continue;
 				if ( Math.hypot( b.center.x - p.x, b.center.z - p.z ) < 1.1 ) {
@@ -444,11 +470,11 @@ export class Player {
 	// ------------------------------------------------------------------ boat
 
 	// step aboard from the pier / beach / water: onto the cockpit sole at the boarding point
-	boardBoat() {
+	boardBoat( landing = this.boat.model.boardPoint ) {
 
 		const b = this.boat;
 		this.mode = 'deck';
-		this.deckPos.copy( b.model.boardPoint );
+		this.deckPos.copy( landing );
 		this.deckVel.set( 0, 0, 0 );
 		// keep looking where you looked (relative to the boat)
 		this.deckYaw = this.yaw - ( b.getYaw() + Math.PI );
@@ -774,7 +800,7 @@ export class Player {
 		if ( inp.down( 'KeyA' ) ) steer += 1;
 		if ( inp.down( 'KeyD' ) ) steer -= 1;
 		b.setInput( throttle, steer, dt );
-		this.prompt = { key: 'E', text: '离开舵轮　·　V 切换视角' };
+		this.prompt = { key: 'E', text: '离开舵轮' };
 
 		// keep the player attached (for audio / queries)
 		b.toWorld( b.model.helmEye, this.position );

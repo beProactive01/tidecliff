@@ -33,10 +33,11 @@ function placeLabel(x,y,w,h,W,H,occupied){
 export function openChart(book){
  const game=book.game,{state:s,app,resourceSites,art}=game,player=app.player.position;
  const lookup=book.recipeMap;book.recipeMap=null;
+ const taskPoint=book.taskMap;book.taskMap=null;
  const nav=game.navigation;
  const draft=!!s.chartDraft&&s.target?.id==='reef_survey',corrected=s.has('reef_survey');
  const lesson=game.opening;
- const goal=lesson?lesson.site:nav?.next||s.target;
+ const goal=taskPoint||(lesson?lesson.site:game.ferryCrisis?.crate||nav?.next||game.taskSite);
  const plottedCourse=draft||corrected;
  const bar=document.createElement('header');bar.className='tc-chart-bar';
  const title=document.createElement('h2');title.textContent='群岛海图';bar.append(title);
@@ -59,15 +60,16 @@ export function openChart(book){
  }
  const brief=document.createElement('p');
  brief.className='tc-chart-brief';
- brief.textContent=lookup?'寻找'+names[lookup.item]+' · '+lookup.site.name:draft?'南礁｜旧图虚线压过实测浅礁。确认改标后，海图会保留外侧深水线。':
+ brief.textContent=lookup?'寻找'+names[lookup.item]+' · '+lookup.site.name:draft?'旧图画的航线会经过浅礁。把它改掉，船就能从外侧深水绕过去。':
   nav?'白墙港 → 盐叶岛｜下一站 '+nav.next.name:
-  goal?'当前目标 · '+goal.name:corrected?'南礁浅礁已更正 · 蓝绿线为深水航路':'';
+  goal?'当前目标 · '+goal.name:corrected?'海图已改好。开船时沿蓝绿色的线走。':'';
  if(brief.textContent)bar.append(brief);
- if(lookup)tools.append(book.btn('返回材料',()=>book.shortage(lookup.tab,lookup.plan)));
+ if(lookup)tools.append(book.btn('返回材料',()=>book.shortage(lookup.tab,lookup.plan,lookup.shortages)));
+ if(taskPoint)tools.append(book.btn('返回任务',()=>book.open('日志')));
  if(draft){
-  const apply=book.btn('将旧航道改标为浅礁',()=>game.correctChart());apply.dataset.chartCorrection='confirm';tools.append(apply);
- }else if(corrected)tools.append(book.btn('查看南礁更正',()=>{framePoints([...reefCorrection.old,...reefCorrection.safe]);draw();}));
- if(nav)tools.append(book.btn('首航航道',()=>{framePoints([...nav.stops,player]);draw();}));
+  const apply=book.btn('在图上标出浅礁',()=>game.correctChart());apply.dataset.chartCorrection='confirm';tools.append(apply);
+ }else if(corrected)tools.append(book.btn('查看南礁的新航线',()=>{framePoints([...reefCorrection.old,...reefCorrection.safe]);draw();}));
+ if(nav)tools.append(book.btn('去盐叶岛的路线',()=>{framePoints([...nav.stops,player]);draw();}));
  else if(goal&&!draft)tools.append(book.btn('当前目标',()=>{framePoints([player,goal]);draw();}));
  const changeZoom=factor=>{book.zoom=clamp(book.zoom*factor,.18,14);draw();};
  const minus=book.btn('−',()=>changeZoom(1/1.6)),plus=book.btn('＋',()=>changeZoom(1.6));
@@ -76,6 +78,7 @@ export function openChart(book){
  if(lookup){
   framePoints([player,lookup.site]);book.zoom=Math.min(5,book.zoom);book.resourceId=lookup.site.id;
  }else if(draft)framePoints([...reefCorrection.old,...reefCorrection.safe]);
+ else if(taskPoint){framePoints([player,taskPoint]);book.zoom=Math.min(5,book.zoom);}
  else if(nav&&book.mapX==null)framePoints([...nav.stops,player]);
  function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
  function draw(){
@@ -141,6 +144,7 @@ export function openChart(book){
    if(!s.explored(garden.x,garden.z))continue;
    marker(garden,garden.canyon?'#e99dd2':'#bd95c7',zoom>1.35?garden.name:'');
   }
+  for(const site of art.points)if(site.kind==='threat-cache'&&s.explored(site.x,site.z))marker(site,'#f3a460',zoom>1.18?'礁牙部落':'');
 
   if(plottedCourse){
    course(reefCorrection.old,'#f0a078',[5,5]);
@@ -193,7 +197,7 @@ export function openChart(book){
     if(active){
      const detail=document.createElement('span');detail.className='tc-chart-detail';
      const site=document.createElement('b');site.textContent=p.name;
-     const drops=document.createElement('span');drops.textContent='基础收获 · '+format(gift);
+     const drops=document.createElement('span');drops.textContent='能采到 '+format(gift);
      const status=document.createElement('small');status.textContent=[Math.round(Math.hypot(p.x-player.x,p.z-player.z))+' 米',s.resourceStatus(p)].filter(Boolean).join(' · ');
      detail.append(site,drops,status);button.append(detail);
     }

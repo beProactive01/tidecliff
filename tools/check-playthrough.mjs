@@ -20,6 +20,27 @@ export function playVoyage({recipes,pieces,ending,hostile=false,walk=false}){
    I.keys.delete('KeyE');
   }
  }
+ function sailToHarbor(){
+  const step=1/15;
+  for(let tick=0;s.passage&&tick<2400;tick++){
+   const trip=s.passage,next=g.ferry.next;
+   if(g.nearestPoint()?.id==='ferry-land'){
+    I.pressed.add('KeyE');g.before(step);I.pressed.clear();
+    break;
+   }
+   const bearing=Math.atan2(next.x-trip.x,next.z-trip.z);
+   const delta=Math.atan2(Math.sin(bearing-trip.yaw),Math.cos(bearing-trip.yaw));
+   I.keys.clear();
+   if(Math.abs(delta)>.035)I.keys.add(delta>0?'KeyA':'KeyD');
+   if(Math.abs(delta)<.24)I.keys.add('KeyW');
+   p.update(step);
+  }
+  I.keys.clear();
+  if(s.passage||!s.has('harbor')){
+   const trip=s.passage;
+   fault('ferry failed to reach harbor '+JSON.stringify(trip&&{x:trip.x,z:trip.z,leg:trip.leg,next:g.ferry.next}));
+  }
+ }
  function stock(key,n){
   if((s.bag[key]||0)>=n)return;
   const r=recipes.find(r=>r.out===key&&!['R23','R31','R40'].includes(r.id)&&(!r.cost.iron_ore||s.enough(r.cost)));
@@ -46,12 +67,21 @@ export function playVoyage({recipes,pieces,ending,hostile=false,walk=false}){
    if(r.at==='fire')approach(s.pieces.find(v=>v.id==='B04'));
    if(r.at==='forge')approach(art.points.find(v=>v.id==='forge'));
    if(r.at==='optics')approach(art.points.find(v=>v.id==='optics'));
-   b.open('制作');const make=b.body.querySelector('[data-recipe="'+r.id+'"]');if(!make)fault('recipe hidden '+r.id);
+   b.focusPlan('制作',r.id);const make=b.body.querySelector('[data-craft="'+r.id+'"]');if(!make)fault('recipe unavailable '+r.id);
    make.click();const text=b.status.textContent;if(!text.startsWith('制成'))fault(r.id+' '+text);close();
   }
  }
  while(s.target){
   const t=s.target;window.campaignStage=t.id;const v=art.points.find(p=>p.id===t.id&&(!ending||!t.alternative||p.alternate));
+  if(t.id==='harbor'&&g.ferryCrisis){
+   const point=ending?g.ferryCrisis.signal:g.ferryCrisis.crate,expected=ending?'signal':'crate';
+   if(walk)nav.travel(point,()=>g.nearestPoint()?.id===point.id);
+   else if(ending)g.move(point.x,point.z);
+   else{g.move(point.x,point.z,0,point.y-.85);p.mode='swim';}
+   if(g.nearestPoint()?.id!==point.id)fault('ferry rescue point '+point.id+' unreachable');
+   I.pressed.add('KeyE');g.before(.02);I.pressed.clear();
+   if(s.firstFerry.outcome!==expected)fault('ferry outcome '+s.firstFerry.outcome+' expected '+expected);
+  }
   if(walk&&['launch','brace','forge'].includes(t.id)){stock('boiled_water',14);stock('roast_plant',9);}
   if(t.id==='cut_route'&&!ending){
    stock('driftwood',9);const def=pieces.find(p=>p.id==='B25');
@@ -80,6 +110,10 @@ export function playVoyage({recipes,pieces,ending,hostile=false,walk=false}){
    approach({x:-190,z:1280,id:'南礁北口'});approach({x:125,z:550,id:'初望屿东航道'});
   }
   action(v);
+  if(t.id==='harbor')sailToHarbor();
+  if(t.id==='tang'&&!s.saltRescue){
+   b.body.querySelectorAll('button')[1].click();close();action(v);
+  }
   if(b.tab==='设备'){
    const settings={salt_aid:[0,2,1],pump:[2,0,1],west_vane:[2,1],east_drum:[0,2]};
    const key=v.alternate&&t.id==='salt_aid'?'barge':t.id;const target=key==='barge'?[1,1,2]:settings[key],values=s.settingsAtSite[key];for(let i=0;i<target.length;i++)
@@ -88,15 +122,19 @@ export function playVoyage({recipes,pieces,ending,hostile=false,walk=false}){
   }else if(t.id==='reef_survey'&&b.tab==='海图'){
    const correct=b.body.querySelector('[data-chart-correction]');if(!correct)fault('chart correction');correct.click();
   }else if(v.choices){
-   const select=t.id==='ending'?ending:t.id==='zhou'&&hostile?1:t.answer??0;
+   const select=t.id==='ending'||t.id==='slip'?ending:t.id==='zhou'&&hostile?1:t.answer??0;
    const buttons=b.body.querySelectorAll('button');if(!buttons[select])fault('dialog '+t.id);buttons[select].click();
    if(t.id==='zhou'&&hostile){
-    I.keys.add('KeyA');
     for(let n=0;n<400&&g.encounter.point;n++){
-     if((g.encounter.time+1/30)%3>1.7)I.pressed.add('KeyE');
+     const e=g.encounter.enemy,d=Math.hypot(e.x-p.position.x,e.z-p.position.z);
+     p.yaw=Math.atan2(p.position.x-e.x,p.position.z-e.z);
+     I.keys.clear();
+     if(d>1.40)I.keys.add('KeyW');
+     if(d<1.55)I.pressed.add('Mouse0');
      g.before(1/30);
+     p.update(1/30);I.pressed.clear();
     }
-    I.keys.delete('KeyA');
+    I.keys.clear();
    }
   }
   if(!s.has(t.id))fault('interaction '+t.id+' '+b.body?.textContent);

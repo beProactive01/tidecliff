@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Group, Vector3 } from '../src/engine/index.js';
 import { FishSchools } from '../src/world/Fish.js';
 import { TerrainData } from '../src/world/TerrainData.js';
+import { checkMarineCoverage } from './marine-coverage.mjs';
 import { WORLD } from '../src/world/WorldLayout.js';
 
 const terrain = new TerrainData();
@@ -66,3 +67,26 @@ for(const model of ['clownfish','butterflyfish','blacktip','nurseshark']){
  assert.ok(fish.modelKind[model]>=0);
  assert.ok(group.home.y>fish.floorAt(group.home.x,group.home.z)&&group.home.y<0);
 }
+
+// A swimmer revisiting an empty stretch of coast gets the same local population;
+// pooled slots must not carry a catch from one shore or depth band into another.
+observer.set(115,-2,95);
+fish.update(0,observer);
+const shore = fish.activeGroups.find(g=>g.populationPrefix?.startsWith('shore/') && g.home.distanceTo(observer)<24);
+assert.ok(shore);
+const shoreKey = fish.populationKey(shore.offset), shoreSpecies = shore.sp.model;
+const shoreHome = shore.home.clone();
+observer.set(2038,-45,-937);
+fish.update(0,observer);
+assert.notEqual(fish.populationKey(shore.offset),shoreKey);
+observer.set(115,-2,95);
+fish.update(0,observer);
+assert.equal(fish.populationKey(shore.offset),shoreKey);
+assert.equal(shore.sp.model,shoreSpecies);
+assert.ok(shore.home.equals(shoreHome));
+assert.equal(fish.n,slots);
+
+// Exercise all scene-side rendering work; this Node suite omits only GPU uploads.
+for(const buffer of [fish.batch.instanceBuffer,fish.batch.listBuffer,fish.batch.baseBuffer,fish.batch.indirectBuffer,
+ fish.batch.fadeListBuffer,fish.batch.fadeBaseBuffer,fish.batch.fadeIndirectBuffer]) buffer.write = () => {};
+checkMarineCoverage(fish, terrain);

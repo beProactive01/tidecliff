@@ -1,8 +1,9 @@
 // Shore stream test: ShoreWaves / ShoreSim / SurfFoam / SeaDetail / Breakers on an analytic beach.
 // node test/ocean-shore.mjs [outDir]
+import assert from 'node:assert/strict';
 import { writePNG } from './headless.mjs';
 import { SunShadows, GPU, RenderTarget, FullscreenPass, readTexture, readBuffer, MeshRenderer, FrameUniforms, G, setFrameCamera, commonModule } from '../src/engine/webgpu.js';
-import { PerspectiveCamera, Scene, Vector2 } from '../src/engine/index.js';
+import { PerspectiveCamera, Scene, Vector2, Vector3 } from '../src/engine/index.js';
 import { ComputeKernel, StorageBuffer } from '../src/engine/webgpu.js';
 import { ShoreWaves } from '../src/ocean/ShoreWaves.js';
 import { ShoreSim } from '../src/ocean/ShoreSim.js';
@@ -214,6 +215,23 @@ for ( let i = 0; i < breakers.NS * 2; i ++ ) if ( crest[ i * 12 + 11 ] > 0.5 ) {
 
 const head = new Uint32Array( await readBuffer( spray.head.getGPU(), 16 ) );
 console.log( 'crests', nCrest, 'max b', bMax.toFixed( 2 ), 'max H', hMax.toFixed( 2 ), 'spray emitted', head[ 0 ] );
+
+// Move the grid by four cells over deep water so the seeded foam can be tracked exactly.
+const moving = new ShoreSim( null, { terrainGPU: terrain, shore, center: new Vector2( 0, 300 ), size: 160, res: 16 } );
+const seed = new Uint16Array( 16 * 16 * 4 );
+const foamAt = ( x, z ) => ( z * 16 + x ) * 4;
+seed[ foamAt( 10, 8 ) ] = 0x3c00; // float16 1
+GPU.queue.writeTexture( { texture: moving.stateA.getGPU() }, seed, { bytesPerRow: 16 * 8 }, { width: 16, height: 16 } );
+G.dt.value = 0;
+GPU.beginFrame(); moving.update( new Vector3( 45, 2, 300 ) ); GPU.submit();
+assert.equal( moving.uMin.value.x, -40 );
+const moved = new Uint16Array( ( await readTexture( moving.stateA ) ).data );
+assert.equal( moved[ foamAt( 6, 8 ) ], 0x3c00 );
+assert.equal( moved[ foamAt( 10, 8 ) ], 0 );
+GPU.beginFrame(); moving.update( new Vector3( 540, 2, 300 ) ); GPU.submit();
+const jumped = new Uint16Array( ( await readTexture( moving.stateA ) ).data );
+assert.ok( jumped.every( value => value === 0 ) );
+
 console.log( 'errors', errors );
 await new Promise( ( r ) => setTimeout( r, 300 ) );
 process.exit( errors ? 1 : 0 );

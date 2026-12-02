@@ -397,6 +397,12 @@ export class SoundScape {
 
 	}
 
+	meleeImpact( p, hurt ) {
+
+		this._shotAt( 'step_wood', 'melee', p.x, p.y + .65, p.z, hurt ? -24 : -28, hurt ? .58 : .75, 0, 2, .75 );
+
+	}
+
 	// the bail wire: flipped open for the cast, snapped shut when reeling starts
 	bail( open ) {
 

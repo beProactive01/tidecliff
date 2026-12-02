@@ -639,7 +639,9 @@ const TERRAIN_SURFACE = /* wgsl */`
 			let mineral = mix( ${ S( 0.52, 0.39, 0.30 ) }, ${ S( 0.92, 0.86, 0.73 ) }, smoothstep( 0.36, 0.80, grit.y ) );
 			let shellColor = mix( mineral, ${ S( 1.0, 0.96, 0.86 ) }, brokenShell );
 			let poreFade = 1.0 - smoothstep( 0.012, 0.067, footprintXZ );
-			let pores = ( dF.z - 0.48 ) * 0.48 + ( dN.z - 0.48 ) * 0.22;
+			// Carry sand pits and the edges of soil clumps in diffuse colour as well as
+			// the bump map: both remain legible under broad moonlight. dN is mip-filtered.
+			let pores = ( dF.z - 0.45 ) * 0.72 + ( dN.z - 0.45 ) * 0.46;
 			albedo *= 1.0 + pores * beachDetail * poreFade * ( 1.0 - wetK * 0.58 );
 			albedo = mix( albedo, shellColor, shellWeight );
 
@@ -648,7 +650,7 @@ const TERRAIN_SURFACE = /* wgsl */`
 			let litterPatch = smoothstep( 0.40, 0.73, dM.y * 0.66 + dN.w * 0.34 );
 			let leafWeight = flake.x * soilDetail * ( 0.26 + litterPatch * 0.72 ) * ( 1.0 - pathW * 0.75 );
 			let leafColor = mix( ${ S( 0.33, 0.23, 0.12 ) }, ${ S( 0.63, 0.44, 0.22 ) }, flake.y );
-			let soilNoise = ( dF.y - 0.43 ) * 0.40 + ( dN.y - 0.47 ) * 0.32;
+			let soilNoise = ( dF.y - 0.43 ) * 0.55 + ( dN.y - 0.47 ) * 0.64;
 			let pathGrit = ( 1.0 - smoothstep( 0.60, 0.86, grit.y ) ) * grit.x * scattered * soilDetail * pathW;
 			albedo *= 1.0 + soilNoise * soilDetail * poreFade;
 			albedo = mix( albedo, leafColor * mix( 0.75, 1.19, flake.z ), leafWeight * 0.76 );

@@ -26,6 +26,15 @@ fn gpNoise( p: vec3f ) -> f32 {
 	return mix( a, b, u.z );
 }
 fn gpFbm( p: vec3f ) -> f32 { return gpNoise( p ) * 0.55 + gpNoise( p * 2.13 + 7.1 ) * 0.3 + gpNoise( p * 4.7 + 3.3 ) * 0.15; }
+// Fade unresolved procedural marks to their mean using the *pattern's* footprint.
+fn gpNoiseWeight( p: vec3f ) -> f32 {
+	let w = fwidth( p );
+	return 1.0 - smoothstep( 0.35, 1.0, max( w.x, max( w.y, w.z ) ) );
+}
+fn gpWaveWeight( phase: f32 ) -> f32 {
+	return 1.0 - smoothstep( 1.0, 3.14159, fwidth( phase ) );
+}
+fn gpFilteredNoise( p: vec3f ) -> f32 { return mix( 0.5, gpNoise( p ), gpNoiseWeight( p ) ); }
 fn gpBump( P: vec3f, N: vec3f, height: f32 ) -> vec3f {
 	let dPdx = dpdx( P ); let dPdy = dpdy( P );
 	let r1 = cross( dPdy, N ); let r2 = cross( N, dPdx );
@@ -63,25 +72,30 @@ export function createPropMaterial( name = 'gameProp', extra = {} ) {
 	let lp = in.vs.vLocal;
 	var col = base;
 	var h = 0.0;
-	if ( ( pat > 0.5 && pat < 1.5 ) || pat > 5.5 ) {
+	if ( ( pat > 0.5 && pat < 1.5 ) || ( pat > 5.5 && pat < 7.5 ) ) {
 		// weathered, sun-bleached timber: grain along the board (local y, x or z), silvery on top,
 		// dark in the cracks, grime low down
 		var q = lp.xzy;
 		if ( pat > 6.5 ) { q = lp.xyz; } else if ( pat > 5.5 ) { q = lp.yzx; }
-		let grain = gpFbm( vec3f( q.x * 40.0, q.y * 40.0, q.z * 1.6 ) );
-		let rings = sin( ( q.x * 23.0 + q.y * 17.0 + grain * 6.0 ) * 3.0 ) * 0.5 + 0.5;
+		let cells = q * vec3f( 40.0, 40.0, 1.6 );
+		let grain = gpFilteredNoise( cells ) * 0.55 + gpFilteredNoise( cells * 2.13 + 7.1 ) * 0.30 + gpFilteredNoise( cells * 4.7 + 3.3 ) * 0.15;
+		let phase = ( q.x * 23.0 + q.y * 17.0 + grain * 6.0 ) * 3.0;
+		let rings = 0.5 + 0.5 * sin( phase ) * gpWaveWeight( phase );
 		let blotch = gpFbm( P * 1.3 );
 		col = base * mix( 0.72, 1.12, grain ) * mix( 0.9, 1.05, rings );
 		col = mix( col, vec3f( dot( col, vec3f( 0.33 ) ) * 1.05 ), 0.35 * smoothstep( 0.2, 0.9, in.N.y ) );
 		col *= mix( 1.0, 0.72, smoothstep( 0.55, 0.8, blotch ) );
 		col *= mix( 0.75, 1.0, smoothstep( 0.0, 0.6, P.y - frame.seaLevel ) );
-		let crack = smoothstep( 0.62, 0.7, gpNoise( vec3f( q.x * 90.0, q.y * 90.0, q.z * 3.0 ) ) );
+		let crackCells = q * vec3f( 90.0, 90.0, 3.0 );
+		let crack = mix( 0.17, smoothstep( 0.62, 0.7, gpNoise( crackCells ) ), gpNoiseWeight( crackCells ) );
 		col *= 1.0 - crack * 0.5;
 		h = grain * 0.0015 - crack * 0.0012;
 		rough = clamp( rough + ( grain - 0.5 ) * 0.1, 0.6, 1.0 );
 	} else if ( pat > 1.5 && pat < 2.5 ) {
 		// canvas / cotton: weave, fading and grime
-		let weave = sin( lp.x * 900.0 ) * sin( lp.y * 900.0 + lp.z * 900.0 ) * ( 1.0 - smoothstep( 0.002, 0.006, fwidth( lp.x + lp.y ) ) );
+		let warp = lp.x * 900.0;
+		let weft = ( lp.y + lp.z ) * 900.0;
+		let weave = sin( warp ) * sin( weft ) * gpWaveWeight( warp ) * gpWaveWeight( weft );
 		let fade = gpFbm( P * 2.5 );
 		col = base * mix( 0.8, 1.08, fade ) * ( 1.0 + weave * 0.04 );
 		h = weave * 0.0003 + fade * 0.002;
@@ -93,7 +107,7 @@ export function createPropMaterial( name = 'gameProp', extra = {} ) {
 		h = b * 0.0008;
 	} else if ( pat > 3.5 && pat < 4.5 ) {
 		// cork grip: speckled
-		let s = gpNoise( lp * 700.0 );
+		let s = gpFilteredNoise( lp * 700.0 );
 		col = base * mix( 0.7, 1.1, s );
 		h = s * 0.0004;
 	} else if ( pat > 4.5 && pat < 5.5 ) {
@@ -108,22 +122,22 @@ export function createPropMaterial( name = 'gameProp', extra = {} ) {
 			// carbon blank: fine woven / wrapped scrim under a glossy clear coat, faded out where the
 			// weave is below a pixel
 			let u = ang * 18.0; let w = lp.y * 700.0;
-			let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( w ) );
-			let weave = sin( u + w ) * sin( u - w );
-			col = base * ( 1.0 + weave * 0.09 * aa ) * mix( 0.94, 1.04, gpNoise( vec3f( 0.0, lp.y * 3.0, 0.0 ) ) );
-			h = weave * 0.00004 * aa;
+			// sin(u+w)*sin(u-w) separates into two bands. Each can disappear independently.
+			let weave = 0.5 * ( cos( 2.0 * w ) * gpWaveWeight( 2.0 * w ) - cos( 2.0 * u ) * gpWaveWeight( 2.0 * u ) );
+			col = base * ( 1.0 + weave * 0.09 ) * mix( 0.94, 1.04, gpNoise( vec3f( 0.0, lp.y * 3.0, 0.0 ) ) );
+			h = weave * 0.00004;
 			s.clearcoat = 1.0; s.clearcoatRoughness = 0.05;
 		} else if ( pat < 9.5 ) {
 			// nylon thread wraps sealed in epoxy: tight turns around the blank, a little uneven
 			let w = lp.y * 3200.0;
-			let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( w ) );
-			let turns = sin( w + ang * 0.16 ) * aa;
-			col = base * ( 1.0 + turns * 0.12 ) * mix( 0.92, 1.06, gpNoise( lp * 300.0 ) );
+			let wrapPhase = w + ang * 0.16;
+			let turns = sin( wrapPhase ) * gpWaveWeight( wrapPhase );
+			col = base * ( 1.0 + turns * 0.12 ) * mix( 0.92, 1.06, gpFilteredNoise( lp * 300.0 ) );
 			h = turns * 0.00003;
 			s.clearcoat = 1.0; s.clearcoatRoughness = 0.04;
 		} else if ( pat < 10.5 ) {
 			// EVA foam: closed-cell pores, darker and smoother where the hand holds it, grime
-			let pore = smoothstep( 0.72, 0.9, gpNoise( lp * 2600.0 ) );
+			let pore = mix( 0.04, smoothstep( 0.72, 0.9, gpNoise( lp * 2600.0 ) ), gpNoiseWeight( lp * 2600.0 ) );
 			let grime = gpFbm( lp * 60.0 );
 			col = base * ( 1.0 - pore * 0.35 ) * mix( 0.85, 1.08, grime );
 			rough = clamp( rough - grime * 0.12, 0.55, 1.0 );
@@ -131,30 +145,37 @@ export function createPropMaterial( name = 'gameProp', extra = {} ) {
 		} else if ( pat < 11.5 ) {
 			// braided line wound on the spool: fine crossing turns
 			let w = lp.y * 1500.0; let u = ang * 60.0;
-			let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( w ) );
-			let b = sin( u + w ) * 0.5 + 0.5;
+			let spiral = u + w;
+			let aa = gpWaveWeight( spiral );
+			let b = sin( spiral ) * 0.5 + 0.5;
 			col = base * mix( 0.8, 1.08, b * aa + 0.5 * ( 1.0 - aa ) );
 			h = b * 0.00006 * aa;
 		} else if ( pat < 12.5 ) {
 			// machined / anodised metal: circumferential lathe marks, slightly uneven sheen
 			let w = length( lp.xz ) * 5000.0 + lp.y * 800.0;
-			let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( w ) );
-			let m = sin( w ) * aa;
+			let m = sin( w ) * gpWaveWeight( w );
 			col = base * ( 1.0 + m * 0.03 );
-			rough = clamp( rough + m * 0.05 + ( gpNoise( lp * 150.0 ) - 0.5 ) * 0.06, 0.12, 0.9 );
+			rough = clamp( rough + m * 0.05 + ( gpFilteredNoise( lp * 150.0 ) - 0.5 ) * 0.06, 0.12, 0.9 );
 		} else if ( pat < 13.5 ) {
 			// knurled metal (lock nut): a diamond grip pattern in the relief
 			let u = ang * 24.0; let w = lp.y * 900.0;
-			let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( w ) );
-			let k = abs( sin( u + w ) ) * abs( sin( u - w ) );
-			col = base * ( 0.85 + k * 0.25 * aa );
-			h = k * 0.00012 * aa;
+			// The mean of abs(sin(x)) over a cycle is 2/pi.
+			let a = mix( 0.63662, abs( sin( u + w ) ), gpWaveWeight( 2.0 * ( u + w ) ) );
+			let b = mix( 0.63662, abs( sin( u - w ) ), gpWaveWeight( 2.0 * ( u - w ) ) );
+			col = base * ( 0.85 + a * b * 0.25 );
+			h = a * b * 0.00012;
 		} else {
 			// rubber: matte, a few scuffs
-			let sc = gpFbm( lp * 250.0 );
+			let sc = gpFilteredNoise( lp * 250.0 );
 			col = base * mix( 0.9, 1.15, sc );
 			rough = clamp( rough + ( sc - 0.5 ) * 0.2, 0.6, 1.0 );
 		}
+		// Very thin curved tackle can span several surface normals in one pixel.
+		// Broaden its metal and lacquer highlight by that unresolved angular spread.
+		let nx = dpdx( in.N ); let ny = dpdy( in.N );
+		let spread = min( 0.012, 0.12 * ( dot( nx, nx ) + dot( ny, ny ) ) );
+		rough = sqrt( sqrt( min( 1.0, pow2( pow2( rough ) ) + spread ) ) );
+		s.clearcoatRoughness = sqrt( sqrt( min( 1.0, pow2( pow2( s.clearcoatRoughness ) ) + spread ) ) );
 	}
 	s.albedo = col;
 	s.roughness = rough;

@@ -331,7 +331,7 @@ ${ SH ? /* wgsl */`
 		let tq = Ns + vec3f( 0.0, 1.0, 0.0 );
 		let uq = vec3f( slopes.x, 1.0, slopes.y ) * nd.y;
 		normal = normalize( tq * ( dot( tq, uq ) / tq.y ) - uq );
-		foamSum += shoreFoam * ${ SIM ? '0.55' : '1.0' };
+		foamSum += shoreFoam * ${ SIM ? 'mix( 1.0, 0.55, shoreSimInside( shoreSimUvOf( P.xz ) ) )' : '1.0' };
 		// the roller and the water behind the plunge point are full of bubbles, decaying behind the
 		// bore with the foam it sheds; the clear face of a plunging wave is not
 		aeration += sat( shoreFoam * 1.2 + simFoam * 0.7 ) * ( 1.0 - face ) * smoothstep( -0.1, 0.3, depth );
@@ -386,7 +386,7 @@ ${ SF ? /* wgsl */`
 		return new ShaderModule( {
 			name: 'waterSurface',
 			deps: [ commonModule, fft.module, this.cdlod.module, this.attenuationModule, T && this.terrain.module, SH && this.shore.module,
-				WK && this.wake.module, DT && this.detail.module, SF && SF.module ],
+				WK && this.wake.module, DT && this.detail.module, SIM && this.shoreSim.module, SF && SF.module ],
 			uniforms: this.params,
 			uniformName: 'waterSurface',
 			bindings: { waterFoamTex: { texture: this.foamTexture } },

@@ -51,6 +51,7 @@ records=json.loads((OLD/'docs/LAGOON_SCAN_SOURCES.json').read_text())
 (DEST/'SOURCES.json').write_text(json.dumps({'forest_assets':previous.get('forest_assets',{}),'rock':records['boulder_01'],'hut':['https://polyhaven.com/a/reed_roof_04','https://polyhaven.com/a/bamboo_wall_02'],'files':{f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted([*DEST.glob('*.glb'), *DEST.glob('boar-coat.webp')])}},indent=2))
 
 subprocess.run(['node',str(ROOT/'tools/unpack-model-textures.cjs')],check=True)
+subprocess.run([sys.executable, str(ROOT / 'tools/props/bake-leaf-veins.py')], check=True)
 
 subprocess.run(['python3', str(ROOT / 'tools/pack-landscape.py')], check=True)
 

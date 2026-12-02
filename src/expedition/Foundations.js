@@ -4,6 +4,9 @@ const sites=[
  {x:-67,z:492,w:7,d:5,fall:2.5},{x:-139,z:498,w:2,d:2,fall:1.5},{x:-83,z:444,w:2,d:2,fall:2},
  {x:635,z:13,w:20,d:16,fall:4,grade:.004},
  {x:586,z:-37,w:6,d:6,fall:2.5},
+ // Clear and grade the full rotated four-pier mill footprint, including the waterwheel.
+ {x:1364,z:-667,w:12,d:11,fall:4.5},
+ {x:-106,z:-250,w:5,d:5,fall:2.5},{x:-1234,z:-871,w:6,d:6,fall:3},
  {x:-298,z:918,w:5,d:6,fall:3},{x:-1020,z:820,w:5,d:6,fall:3},
  {x:1087,z:1468,w:4,d:4,fall:3},{x:1238,z:786,w:4,d:5,fall:3}
 ];

@@ -10,6 +10,8 @@ import { MeshRenderer } from '../src/engine/render/MeshRenderer.js';
 import { SunShadows } from '../src/engine/render/Shadows.js';
 import { FullscreenPass } from '../src/engine/render/FullscreenPass.js';
 import * as E from '../src/engine/index.js';
+import { createPropMaterial, PAT } from '../src/game/GameMaterials.js';
+import { surfaceModule } from '../src/engine/render/wgsl/lighting.js';
 
 await GPU.init( { headless: true, requiredLimits: { maxSampledTexturesPerShaderStage: 16 } } );
 const W = 640, H = 360;
@@ -51,6 +53,35 @@ await GPU.queue.onSubmittedWorkDone();
 assert.equal( await GPU.device.popErrorScope(), null );
 const failed = new Error( 'injected pipeline diagnostic' );
 assert.throws( () => GPU.ready( { pipeline: null, error: failed } ), e => e === failed );
+// Check the actual prop surface dispatch. Tackle IDs follow the two wood-axis variants.
+const tackle = createPropMaterial( 'tackle probe', { clearcoat: true } );
+const swatches = new RenderTarget( 16 * 16, 16, { colors: [ 'rgba8unorm' ] } );
+const swatchPass = new FullscreenPass( {
+	label: 'tackle finishes', colorFormats: swatches.formats, modules: [ surfaceModule, ...tackle.modules ],
+	bindings: { mat: { uniform: tackle.uniformBlock } },
+	code: `
+struct TackleVaryings { vAux: vec4f, vLocal: vec3f };
+struct ProbeInput { vs: TackleVaryings, P: vec3f, N: vec3f, color: vec4f };
+fn finish( in: ProbeInput ) -> Surface {
+	var s = defaultSurface( in.N );
+	${tackle.surface}
+	return s;
+}
+fn fragment( f: FSIn ) -> vec4f {
+	let p = vec3f( f.pos.xy * 0.001, 0.01 );
+	let aux = vec4f( 0.28, 0.7, floor( f.pos.x / 16.0 ), 0.0 );
+	let surface = finish( ProbeInput( TackleVaryings( aux, p ), p, vec3f( 0, 0, 1 ), vec4f( 1 ) ) );
+	return vec4f( surface.roughness, surface.clearcoat, surface.metalness, 1 );
+}`,
+} );
+GPU.beginFrame();
+swatchPass.render( { colorViews: [ swatches.texture ] } );
+GPU.submit();
+const swatchPixels = new Uint8Array( ( await readTexture( swatches.texture ) ).data );
+const swatch = ( id, channel ) => swatchPixels[ ( 8 * 256 + 16 * id + 8 ) * 4 + channel ] / 255;
+for ( const id of [ PAT.wood, PAT.woodX, PAT.woodZ ] ) assert( swatch( id, 0 ) >= 0.59 && swatch( id, 1 ) === 0 );
+for ( const id of [ PAT.carbon, PAT.thread ] ) assert( swatch( id, 1 ) === 1 );
+assert( swatch( PAT.machined, 0 ) < 0.4 && swatch( PAT.braid, 0 ) < 0.4 );
 const mr = new MeshRenderer();
 const shadows = new SunShadows();
 const tonemap = new FullscreenPass( { label: 'tonemap', colorFormats: [ 'rgba8unorm' ], bindings: { hdr: { texture: () => rt.texture } },

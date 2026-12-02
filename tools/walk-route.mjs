@@ -41,7 +41,7 @@ export function navigatorFor(app){
     const queue=[[start]],seen=new Set([start]);
     while(queue.length){
      const path=queue.shift(),tail=path.at(-1);
-     if(tail===goal){for(const c of path)travel({...c,id:v.id+'-过道',waypoint:true,precise:true});break;}
+     if(tail===goal){for(const c of path)travel({...c,id:v.id+'-过道',waypoint:true,precise:true,tolerance:.55});break;}
      for(const next of v.cells)if(!seen.has(next)&&Math.abs(next.x-tail.x)+Math.abs(next.z-tail.z)===4){
       seen.add(next);queue.push([...path,next]);
      }
@@ -50,7 +50,7 @@ export function navigatorFor(app){
    }
   }
   let stale=0,side=1,way=[],lastDistance=Infinity;
-  const tolerance=site.precise?.22:.92;
+  const tolerance=site.tolerance??(site.precise?.22:.92);
   input.keys.clear();input.enabled=true;
   const initial=Math.hypot(site.x-p.position.x,site.z-p.position.z);
   const budget=Math.ceil((initial+210)*18);
@@ -71,6 +71,10 @@ export function navigatorFor(app){
    if(d<4&&vertical)input.keys.add('KeyC');
    else if(p.mode==='swim'&&d>4)input.keys.add('Space');
    if(k%8===0&&stale>4)input.pressed.add('Space');
+   if(site.kind==='ferry-crisis'){
+    app.expedition.sea.update(dt);
+    art.updateFirstFerry(dt,app.expedition.state);
+   }
    p.update(dt);input.pressed.clear();
    const state=app.expedition.state;
    if(state.water<54&&state.bag.boiled_water>0){state.use('boiled_water');stats.drinks++;}

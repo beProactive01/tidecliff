@@ -1,16 +1,17 @@
 import {kedgeTarget} from './Pilotage.js';
 import {Weather} from './Weather.js';
+import {ferryCrate,firstFerryActive} from './FirstFerry.js';
 import {G} from '../core/Globals.js';
 import {Vector3} from '../engine/index.js';
 const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
 export class SeaLife {
- constructor(game){this.g=game;this.check=0;this.forward=new Vector3();this.conditions=new Weather(game);this.highWave=false;}
+ constructor(game){this.g=game;this.check=0;this.forward=new Vector3();this.conditions=new Weather(game);this.highWave=false;this.ferrySurge=0;}
  haul(){
   const {app:a,book}=this.g,b=a.boatCtl;
   if(a.player.mode!=='boat')return;
   const to=kedgeTarget(b.position.x,b.position.z,a.terrainData);
-  if(!to){book.feedback('此处无近岸浅滩可绞移。');return;}
-  this.kedge=to;book.close();book.feedback('已向深水抛锚，缓缓收绞。离舵即停。');
+  if(!to){book.feedback('附近没有能把船拉过去的深水。');return;}
+  this.kedge=to;book.close();
  }
  update(dt){
   const g=this.g,a=g.app,s=g.state,p=a.player,b=a.boatCtl;
@@ -20,8 +21,15 @@ export class SeaLife {
    else{const advance=Math.min(d,dt*1.05);b.position.x+=dx/d*advance;b.position.z+=dz/d*advance;b.velocity.x*=Math.exp(-dt*4);b.velocity.z*=Math.exp(-dt*4);}
   }
   s.hull??=100;this.check-=dt;
-  this.conditions.update(dt);
-  G.seaLevel.value=.46*Math.sin(s.clock/84);
+  const ferryDistance=Math.hypot(p.position.x-ferryCrate.x,p.position.z-ferryCrate.z);
+  const ferryStorm=firstFerryActive(s)&&ferryDistance<95;
+  this.conditions.update(dt,ferryStorm?'Storm':null);
+  this.ferrySurge+=((ferryStorm ? .34 : 0)-this.ferrySurge)*(1-Math.exp(-dt/5));
+  G.seaLevel.value=.46*Math.sin(s.clock/84)+this.ferrySurge;
+  if(ferryStorm&&p.mode==='swim'&&p.position.z>540&&ferryDistance<30){
+   const push=dt*1.55*(1-ferryDistance/30);
+   p.velocity.x+=push*.25;p.velocity.z+=push;
+  }
   if(p.mode==='walk'&&G.seaLevel.value>.26&&p.position.y<1.1&&Math.hypot(p.position.x+670,p.position.z+210)<170&&a.input.down('KeyW'))s.stamina=Math.max(0,s.stamina-dt*1.5);
   const channel=Math.hypot(p.position.x+29,p.position.z-2025);
   if(p.mode==='swim'&&channel>4.5&&channel<20&&p.position.y<-1.3)p.velocity.x+=dt*(.17+.26*G.seaLevel.value);

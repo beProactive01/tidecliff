@@ -291,7 +291,7 @@ export class FishSchools {
 
 		const d = this.depthAt( x, z );
 		if ( d < zone.band[ 0 ] || d > zone.band[ 1 ] ) return false;
-		if ( d < this.breakDepth( x, z ) + 0.3 ) return false;
+		if ( d < this.breakDepth( x, z ) * ( sp.breakerFactor ?? 1 ) + 0.3 ) return false;
 		const floor = Math.max( this.terrain.heightAt( x, z ), this.floorAt( x, z ) );
 		return - floor > sp.minDepth + 0.3;
 
@@ -491,7 +491,7 @@ export class FishSchools {
 			for ( let t = 0; t < 10; t ++ ) {
 
 				const tx = g.home.x + ( rng() - 0.5 ) * spread * 2, tz = g.home.z + ( rng() - 0.5 ) * spread * 2;
-				if ( this.depthAt( tx, tz ) > sp.minDepth + 0.3 ) {
+				if ( this.depthAt( tx, tz ) > sp.minDepth + 0.3 && this.floorAt( tx, tz ) < -sp.minDepth - 0.3 ) {
 
 					x = tx;
 					z = tz;
@@ -1029,7 +1029,7 @@ export class FishSchools {
 				const lx = x + vx * 0.7, lz = z + vz * 0.7;
 				this.floorC[ i ] = Math.max( this.floorAt( x, z ), this.floorAt( lx, lz ) );
 				const deepAhead = - this.terrain.heightAt( lx, lz );
-				this.shallowC[ i ] = deepAhead < sp.minDepth || deepAhead < this.breakDepthFast( lx, lz ) ? 1 : 0;
+				this.shallowC[ i ] = deepAhead < sp.minDepth || deepAhead < this.breakDepthFast( lx, lz ) * ( sp.breakerFactor ?? 1 ) ? 1 : 0;
 
 			}
 

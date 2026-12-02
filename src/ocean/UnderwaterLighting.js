@@ -303,8 +303,8 @@ fn hookAmbientModulation( P: vec3f, N: vec3f ) -> vec3f {
 	// Sun shadows of underwater receivers are looked up where their light entered the water: back up
 	// the refracted sun ray (through the local wave slope) to the surface. Shadows of the pier, the boat
 	// or rocks above the water then land where refraction puts them (closer under the object than the
-	// straight sun ray would), sway with the waves, and blur with depth (forward scattering: the entry
-	// point is jittered over a disk that grows with the depth, the temporal resolve averages it).
+	// straight sun ray would) and sway with the waves. The shadow map filter softens the edge.
+	// Jittering the whole lookup here breaks thin shadows into alternating lit and dark pixels.
 	const shadowPos = new ShaderModule( {
 		name: 'hook-shadowPosition-underwater',
 		deps: hookDeps,
@@ -325,11 +325,7 @@ fn hookShadowPosition( P: vec3f, N: vec3f, pixel: vec2f ) -> vec3f {
 	let d = h - P.y;
 	if ( d <= 0.0 ) { return P; }
 	let up = - refract( - frame.sunDir, n, 1.0 / 1.333 ); // toward the entry point, in the water
-	let entry = P + up * ( d / max( up.y, 0.15 ) );
-	let g = interleavedGradientNoise( pixel + f32( frame.frameIndex % 64u ) * 5.588238 );
-	let phi = g * TWO_PI;
-	let rad = sqrt( fract( g * 1.618034 + 0.31 ) ) * min( d * 0.05, 0.5 );
-	return entry + vec3f( cos( phi ), 0.0, sin( phi ) ) * rad;
+	return P + up * ( d / max( up.y, 0.15 ) );
 #endif
 }
 `,

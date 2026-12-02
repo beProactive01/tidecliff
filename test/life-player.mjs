@@ -161,6 +161,14 @@ run( 4 );
 input.keys.delete( 'Space' );
 check( player.position.y > - 1.2, `swim: rises again (y ${ player.position.y.toFixed( 2 ) })` );
 
+// Drop from pier height onto the rocking hull without using the boarding prompt.
+player.mode = 'walk';
+boat.toWorld( new E.Vector3( -.32, 2.25, -2.3 ), player.position );
+player.velocity.set( 0, -1, 0 );
+run( .85 );
+check( player.mode === 'deck' && player.deckGrounded && Math.abs( player.deckPos.z + 2.3 ) < .45,
+ 'boat: jumping onto the cockpit lands at the contact point' );
+
 // ---- board the boat
 const bp = boat.toWorld( model.boardPoint, new E.Vector3() );
 player.position.set( bp.x + 1, bp.y, bp.z );

@@ -2,7 +2,7 @@ import { Vector2 } from '../engine/math/index.js';
 import { GPU, Texture, StorageBuffer, UniformBlock, ShaderModule, ComputeKernel, commonModule } from '../engine/webgpu.js';
 import { makeLaceTexture, LACE_TILE } from './SurfFoam.js';
 
-// Eulerian state over the main beach, updated every frame on the GPU:
+// Eulerian state around the camera, updated every frame on the GPU:
 //   r = foam carried by the water (made by the bore roller, the plunge point, the swash front and
 //       the spray falling back; advected with the actual flow: bores, uprush, backwash; thinned
 //       where the flow spreads it out)
@@ -32,6 +32,7 @@ export class ShoreSim {
 		this.uniforms = new UniformBlock( 'ShoreSimParams', {
 			min: [ 'vec2f', new Vector2( center.x - size / 2, center.y - size / 2 ) ],
 			size: [ 'f32', size ],
+			previousOffset: [ 'vec2f', new Vector2() ], // current origin minus previous origin, in texels
 			dryTime: [ 'f32', 28 ],
 			foamLife: [ 'f32', 4.5 ], // on the thin swash sheet
 			surfFoamLife: [ 'f32', 2.6 ], // in the turbulent surf zone
@@ -42,6 +43,7 @@ export class ShoreSim {
 		const F = this.uniforms.fields;
 		this.uMin = F.min;
 		this.uSize = F.size;
+		this.previousOffset = F.previousOffset;
 		this.dryTime = F.dryTime;
 		this.foamLife = F.foamLife;
 		this.surfFoamLife = F.surfFoamLife;
@@ -95,6 +97,12 @@ fn shoreSimStateAt( uv: vec2f ) -> vec4f {
 	let c = textureLoad( shoreSimStateTex, i + vec2i( 0, 1 ), 0 );
 	let d = textureLoad( shoreSimStateTex, i + vec2i( 1, 1 ), 0 );
 	return mix( mix( a, b, t.x ), mix( c, d, t.x ), t.y );
+}
+
+fn shoreSimPreviousStateAt( uv: vec2f ) -> vec4f {
+	let oldUv = uv + shoreSimP.previousOffset / SHORE_SIM_RES;
+	if ( any( oldUv < vec2f( 0.0 ) ) || any( oldUv >= vec2f( 1.0 ) ) ) { return vec4f( 0.0 ); }
+	return shoreSimStateAt( oldUv );
 }
 
 // raw state (foam, wetness, residue amount, lace offset), faded out at the region border
@@ -187,7 +195,11 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let depth = frame.seaLevel - ground;
 	let dt = frame.dt;
 
-	let here = textureLoad( shoreSimStateTex, vec2i( gid.xy ), 0 );
+	let oldCell = vec2i( gid.xy ) + vec2i( shoreSimP.previousOffset );
+	var here = vec4f( 0.0 );
+	if ( all( oldCell >= vec2i( 0 ) ) && all( oldCell < vec2i( i32( SHORE_SIM_RES ) ) ) ) {
+		here = textureLoad( shoreSimStateTex, oldCell, 0 );
+	}
 	let di = gid.y * ${ res }u + gid.x;
 	let drops = f32( shoreSimDeposit[ di ] );
 	if ( drops > 0.0 ) {
@@ -211,7 +223,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 
 	// semi-Lagrangian advection (backtrace)
 	let back = uv - vel * dt / shoreSimP.size;
-	let prev = shoreSimStateAt( back );
+	let prev = shoreSimPreviousStateAt( back );
 
 	// foam: made where the bore roller / plunge point / swash front pass, torn into patches by
 	// the mottling of the lace texture, then it decays (bubbles rising and popping) and drains
@@ -227,8 +239,8 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	// backwash draining): d(foam)/dt = - foam * du/ds along the flow
 	let h = shoreSimP.size / SHORE_SIM_RES;
 	let dirH = sw.dir * ( h / shoreSimP.size );
-	let uAhead = shoreSimStateAt( uv + dirH ).w;
-	let uBehind = shoreSimStateAt( uv - dirH ).w;
+	let uAhead = shoreSimPreviousStateAt( uv + dirH ).w;
+	let uBehind = shoreSimPreviousStateAt( uv - dirH ).w;
 	let spreadRate = max( ( uAhead - uBehind ) / ( 2.0 * h ), 0.0 );
 	let splash = drops * shoreSimP.depositGain * cov;
 	let foam = min( prev.x * exp( - dt * ( 1.0 / life + spreadRate ) ) + gen * shoreSimP.foamGen * dt + splash, 1.0 );
@@ -248,7 +260,27 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 
 	}
 
-	update() {
+	update( cameraPosition ) {
+
+		const offset = this.previousOffset.value.set( 0, 0 );
+		if ( cameraPosition ) {
+
+			const min = this.uMin.value;
+			const size = this.uSize.value;
+			const cell = size / this.res;
+			const dx = cameraPosition.x - ( min.x + size * 0.5 );
+			const dz = cameraPosition.z - ( min.y + size * 0.5 );
+			const step = Math.max( 1, Math.round( this.res / 4 ) );
+			if ( Math.max( Math.abs( dx ), Math.abs( dz ) ) > step * cell ) {
+
+				offset.set( Math.round( dx / ( step * cell ) ) * step, Math.round( dz / ( step * cell ) ) * step );
+				min.set( min.x + offset.x * cell, min.y + offset.y * cell );
+				// Pending drops belong to the previous grid. Existing foam follows the overlap.
+				GPU.getEncoder().clearBuffer( this.deposit.getGPU() );
+
+			}
+
+		}
 
 		this.kernel.dispatch( this.kernel.groups( this.res, this.res ) );
 		const size = { width: this.res, height: this.res };

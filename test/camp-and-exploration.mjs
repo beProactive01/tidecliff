@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Voyage,pieces} from '../src/expedition/Voyage.js';
-import {placement,restoreHutBed,storeItem,drawWater,climate} from '../src/expedition/Camp.js';
+import {placement,restoreCampSupports,restoreHutBed,storeItem,drawWater,climate} from '../src/expedition/Camp.js';
 import {apparatus,operationFor,turnDial} from '../src/expedition/FieldOperations.js';
 import {sites,route} from '../src/expedition/Route.js';
 import {restored,surveySites,projects} from '../src/expedition/CoastalSurvey.js';
@@ -47,16 +47,57 @@ hunters.clock+=1;advance();assert.equal(hunters.populations.Q,until);
 finishChase(hunters,cat,prey,false);assert.equal(hunters.populations.Q,until);
 console.log('Placement, water conservation, identity, field evidence, island repairs and offscreen population recovery passed.');
 const {Encounter}=await import('../src/expedition/Encounter.js');
-for(const species of [29,44]){
+{
+ const species=29;
  const state=new Voyage(),pos={x:0,y:0,z:0};
  const game={state,app:{player:{position:pos},colliders:{resolveCapsule:()=>false}},art:{ground:()=>0},book:{close(){},feedback(){}},save(){}};
  const encounter=new Encounter(game),actor={id:species,x:4,z:0,hx:4,hz:0,y:0,serial:'test-'+species};
  encounter.begin({actor,species,boss:true},2);
  for(let i=0;i<240&&encounter.point;i++){
-  if(encounter.phase==='突进')pos.z=3.4;
+  if(encounter.phase==='dash')pos.z=3.4;
   encounter.update(1/30);
  }
  assert.equal(encounter.point,null);assert.equal(state.health,100);assert(state.has('encounter-'+actor.serial));
+}
+{
+ const {detain,releaseDetention,reclaimKit}=await import('../src/expedition/Detention.js');
+ const state=new Voyage({bag:{spear:1,zhou_letter:1},weaponSlot:null}),pos={x:1.1,y:0,z:0};
+ const input={pressed:new Set(),hit(code){return this.pressed.has(code);},down:()=>false};
+ const player={position:pos,mode:'walk',yaw:Math.PI/2,pitch:0};
+ const game={state,app:{player,input,colliders:{resolveCapsule:()=>false}},art:{ground:()=>0},book:{close(){},feedback(){}},enterDetention(){detain(state);},save(){}};
+ const encounter=new Encounter(game),zhou={id:'zhou',x:0,y:0,z:0};
+ encounter.begin(zhou,1);
+ input.pressed.add('Mouse0');encounter.update(.02);input.pressed.clear();
+ for(let i=0;i<11;i++)encounter.update(1/60);
+ assert.equal(encounter.hp,69);assert.equal(encounter.phase,'windup');assert.equal(state.health,100);
+ // A swing facing away misses even while standing right beside the opponent.
+ for(let i=0;i<24;i++)encounter.update(1/60);
+ const before=encounter.hp;player.yaw=-Math.PI/2;input.pressed.add('Mouse0');encounter.update(.02);input.pressed.clear();
+ for(let i=0;i<11;i++)encounter.update(1/60);
+ assert.equal(encounter.hp,before);
+ for(let i=0;i<240&&encounter.point;i++)encounter.update(1/30);
+ assert.equal(state.health,58);assert.equal(state.detention.phase,'held');
+ assert.equal(state.bag.spear,0);assert.equal(state.bag.zhou_letter,1);
+ const restored=new Voyage(JSON.parse(JSON.stringify(state)));
+ assert(releaseDetention(restored,false));assert.equal(restored.bag.spear,0);
+ assert(reclaimKit(restored));assert.equal(restored.bag.spear,1);assert(!reclaimKit(restored));
+ assert(releaseDetention(state,true));assert.equal(state.bag.spear,1);
+}
+{
+ const state=new Voyage(),p={x:0,y:0,z:0};
+ const input={hit:()=>false,down:()=>true};
+ const game={state,app:{player:{position:p,yaw:-Math.PI/2},input,colliders:{resolveCapsule:()=>false}},art:{ground:()=>0},book:{close(){},feedback(){}},save(){}};
+ // Moving off a committed charge physically avoids it. Holding a lateral key in place does not.
+ for(const move of [true,false]){
+  input.down=key=>!move&&key==='KeyA';p.x=p.z=0;state.health=100;
+  const encounter=new Encounter(game),actor={id:44,x:4,z:0,hx:4,hz:0,y:0,serial:'boar'};
+  encounter.begin({actor,species:44,boss:true},0);
+  for(let i=0;i<72;i++){
+   if(encounter.phase==='dash'&&move)p.z=2.5;
+   encounter.update(1/60);
+  }
+  assert.equal(state.health,move?100:82);
+ }
 }
 const {kedgeTarget,channel}=await import('../src/expedition/Pilotage.js');
 const k=kedgeTarget(0,0,{heightAt:(x,z)=>.4-z*.18});assert(k&&k.z>10&&k.distance<=38);
@@ -85,7 +126,7 @@ previous.clock+=820;assert.equal(previous.resourceStatus(drift),'');
  let choices,choose;
  const game={state:s,app:{player:{}},save(){},art:{update(){},streamNear(){}},
   book:{dialog(name,view,onPick){choices=view.choices;choose=onPick;},feedback(){},close(){}}};
- headlandEncounter(game,gate);assert.deepEqual(choices,['离开','用石斧斩开缠根']);
+ headlandEncounter(game,gate);assert.deepEqual(choices,['离开','用石斧砍断树根']);
  choose(1);assert(s.has('headland-open'));assert.equal(s.wear.axe,1);assert.equal(s.stamina,12);
  const camp=headlandSites.find(p=>p.id==='headland-camp');
  s.transfer({depth_spool:1});headlandEncounter(game,camp);headlandEncounter(game,camp);
@@ -108,4 +149,30 @@ restoreHutBed(savedMat,hut.hutFloor,matSize);
 assert.equal(savedMat.y,bedPose(0,0,0).y,'reload must not add height again');
 for(const keep of [{...savedMat,x:8,y:2},{...savedMat,support:7,y:3.2}]){
  const before=keep.y;restoreHutBed(keep,hut.hutFloor,matSize);assert.equal(keep.y,before);
+}
+
+// A small item beside a triangular deck must remain on the sand. A legacy stack still
+// resting on an empty corner is pulled onto the triangular plank and follows the new top.
+{
+ const platform={id:'B13',uid:101,x:0,z:0,y:2,yaw:Math.PI/2};
+ const on=(x,z)=>placement(defs.get('B05'),{x,z,yaw:0},{...world,objects:[platform]},defs);
+ assert.equal(on(-.86,-.85).support,undefined);
+ const centered=on(.67,0);assert.equal(centered.support,platform.uid);
+ assert.equal(centered.y,platform.y+defs.get('B13').size[1]+.065);
+ const old={id:'B05',uid:85,x:-.86,z:-.85,yaw:0,y:2.16,support:101};
+ restoreCampSupports([old,platform],defs);
+ assert.equal(on(old.x,old.z).support,101);assert.equal(old.y,centered.y);
+ const once={...old};restoreCampSupports([old,platform],defs);assert.deepEqual(old,once);
+}
+
+// Rooted items from old saves follow a reshaped world. Boats keep their waterline and
+// support-relative children are solved only after their parent has returned to the ground.
+{
+ const base={id:'B03',uid:7,x:8,z:0,y:8,yaw:0};
+ const chest={id:'B05',uid:9,x:8,z:0,y:8.24,yaw:0,support:7};
+ const boat={id:'B31',uid:11,x:99,z:0,y:1,yaw:0};
+ const floorBed={id:'B01',uid:12,x:0,z:0,y:4,yaw:0};
+ restoreCampSupports([chest,base,boat,floorBed],defs,{ground:(x,z)=>x===99?-8:2,hutFloor:hut.hutFloor});
+ assert.equal(base.y,2);assert.equal(chest.y,2+.24+.065);assert.equal(boat.y,-.15);
+ assert.equal(floorBed.y,hut.hutFloor.top+.02);
 }

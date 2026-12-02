@@ -318,7 +318,9 @@ struct FragOut {
 #if ALPHA_TEST
 	var cutoff = mat.alphaTest;
 #if FOLIAGE_DITHER && PASS_MAIN
-	let halfWidth = min( min( cutoff, 1.0 - cutoff ), min( 0.20, 0.45 * fwidth( s.alpha ) ) );
+	// Integrate the full one-pixel transition at a minified leaf edge. A fixed
+	// 0.2 cap snapped narrow leaf tips on and off as the camera moved.
+	let halfWidth = min( min( cutoff, 1.0 - cutoff ), 0.5 * fwidth( s.alpha ) );
 	cutoff = max( 1e-6, cutoff + foliageCoverageOffset( in.pixel, halfWidth ) );
 #endif
 	if ( s.alpha < cutoff ) { discard; }

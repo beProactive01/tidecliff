@@ -146,6 +146,16 @@ export function populateCoralGardenFish(schools,gardens,behaviour){
    }
   }
  }
+ // Shallow shoals on both sides of the long pier, between the beach and the deeper reef.
+ for(const [x,z,type,count] of [[62,-23,'silverside',17],[49,-16,'silverside',14],
+  [62,-9,'mullet',8],[49,-3,'silverside',16],[62,4,'sergeant',9],[48,10,'mullet',8]]){
+  const zone={x,z,r:2.2,band:[.85,5]};
+  const sp={...behaviour[type],homeRadius:2.8,breakerFactor:.25,minDepth:type==='silverside'?.44:.70,
+   length:type==='silverside'?[.11,.16]:behaviour[type].length,depth:[.56,.83]};
+  if(!schools.fits(sp,zone,x,z))continue;
+  const g=schools.addGroup(type,count,zone);g.sp=sp;g.coralGarden='harbor-shallows';
+ }
+
 }
 
 function populateShelfSchools(schools){

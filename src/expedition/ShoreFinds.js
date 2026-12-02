@@ -1,6 +1,6 @@
 // Original coastal gathering props, modelled in metres. All surfaces feed the shared stall-kit
 // vertex-colour material: roughness is packed per vertex, so a whole gathering site is one draw.
-import {Color,IcosahedronGeometry,Vector3} from '../engine/index.js';
+import {BufferGeometry,Color,Float32BufferAttribute,IcosahedronGeometry,Vector3} from '../engine/index.js';
 import {LAYER,Shapes,place} from '../game/StallKit.js';
 
 const tau=2*Math.PI;
@@ -49,6 +49,7 @@ function drift(k){
  // Two limbs in a tide line; a root spur and a torn side branch break their outlines.
  const limbs=[[-.92,.095,-.13,1.83,.25,.18,.080],[-.48,.066,.49,1.19,-.46,.08,.054],[-.19,.053,-.58,.99,.02,.14,.043]];
  for(const [x,y,z,len,angle,bend,r] of limbs){
+  k.findStarts.push(k.pos.length/3);
   const dx=Math.cos(angle),dz=Math.sin(angle),phase=3*k.rnd();
   const path=t=>{
    const bow=bend*Math.sin(t*4+phase)+.04*Math.sin(8*t+phase);
@@ -66,6 +67,7 @@ function drift(k){
 function shells(k){
  const pieces=[[0,0,.7,.27,true],[-.34,.18,2.55,.22,false],[.38,.14,-.9,.19,true],[-.18,-.29,2.9,.16,true],[.24,-.36,1.8,.14,false],[-.52,-.13,1.4,.11,false]];
  for(const [x,z,yaw,size,cupped] of pieces){
+  k.findStarts.push(k.pos.length/3);
   const ca=Math.cos(yaw),sa=Math.sin(yaw);
   // Each valve fans out from the hinge. The lip scallops follow the same ribs as the back.
   const valve=(u,v)=>{
@@ -87,6 +89,7 @@ function gravel(k){
  const rock=new IcosahedronGeometry(1,1),p=rock.attributes.position;
  const colors=[0x636d69,0x827c71,0x525d61,0x9a907c];
  for(let j=0;j<17;j++){
+  k.findStarts.push(k.pos.length/3);
   const a=j*2.40,r=j===0?0:.21+.47*k.rnd(),size=j<3?.18+.055*k.rnd():.07+.07*k.rnd();
   const x=Math.cos(a)*r,z=Math.sin(a)*r,base=k.pos.length/3,seed=k.rnd()*tau;
   const v=i=>{
@@ -122,6 +125,7 @@ function blade(k,base,yaw,reach,lift,width,sag,hex){
 
 function reeds(k){
  for(let j=0;j<11;j++){
+  k.findStarts.push(k.pos.length/3);
   const a=j*2.40,r=.37*Math.sqrt(k.rnd()),cx=Math.cos(a)*r,cz=Math.sin(a)*r,h=.44+.43*k.rnd();
   const axis=t=>vec(cx+Math.cos(a)*.12*t*t,-.012+h*t,cz+Math.sin(a)*.12*t*t);
   stem(k,axis,t=>.009-.005*t,()=>tint(0x77814e),{rings:4,sides:5,end:0xa49564});
@@ -136,6 +140,7 @@ function reeds(k){
 function fruit(k,picked=false){
  const berry=Shapes.sphere(1,8,5);
  for(let j=0;j<7;j++){
+  k.findStarts.push(k.pos.length/3);
   const a=j*2.40,rad=.18+.23*k.rnd(),h=.50+.31*k.rnd();
   const branch=t=>vec(Math.cos(a)*rad*(.35+.9*t),-.02+h*t,Math.sin(a)*rad*(.35+.9*t));
   stem(k,branch,t=>.025-.016*t,()=>tint(0x80633e),{rings:4,sides:6,end:0x927352});
@@ -159,6 +164,7 @@ function fruit(k,picked=false){
 const scatter={drift,shells,gravel,reeds,fruit,'fruit-picked':k=>fruit(k,true)};
 export function addShoreFind(k,prop){
  if(!Object.hasOwn(scatter,prop))return false;
+ k.findStarts=[];
  const add=scatter[prop];
  add(k);return true;
 }
@@ -169,6 +175,30 @@ export function seatShoreFind(mesh,prop,terrain){
  const n=terrain.normalAt(mesh.position.x,mesh.position.z,new Vector3());
  mesh.matrix.makeShear(-n.x/n.y,0,0,0,0,-n.z/n.y).setPosition(mesh.position);
  mesh.matrixAutoUpdate=false;mesh.matrixWorldNeedsUpdate=true;
+ const source=mesh.geometry,starts=source.userData.findStarts;
+ const pos=source.attributes.position,adjustments=[];
+ const sx=-n.x/n.y,sz=-n.z/n.y,{x,y,z}=mesh.position;
+ for(let part=0;part<starts.length;part++){
+  const end=starts[part+1]??pos.count;
+  let gap=Infinity,bottom=Infinity;
+  for(let i=starts[part];i<end;i++){
+   const px=pos.getX(i),py=pos.getY(i),pz=pos.getZ(i);
+   gap=Math.min(gap,y+px*sx+pz*sz+py-terrain.heightAt(x+px,z+pz));
+   bottom=Math.min(bottom,py);
+  }
+  // Preserve intentional burial of gravel and roots. Shells and wood rest on the sand.
+  adjustments.push(Math.min(0,bottom)-gap);
+ }
+ if(adjustments.every(d=>Math.abs(d)<.002))return;
+ // Vertex/material/index buffers stay shared. Only per-site positions differ.
+ const geo=new BufferGeometry(),placed=new Float32BufferAttribute(pos.array,3);
+ for(const [name,attr] of Object.entries(source.attributes))geo.setAttribute(name,attr);
+ geo.setIndex(source.index);geo.setAttribute('position',placed);geo.userData.findStarts=starts;
+ for(let part=0;part<starts.length;part++){
+  const end=starts[part+1]??pos.count;
+  for(let i=starts[part];i<end;i++)placed.setY(i,pos.getY(i)+adjustments[part]);
+ }
+ geo.computeBoundingBox();geo.computeBoundingSphere();mesh.geometry=geo;
 }
 
 // Emergency sleeping mat. The rushes are plaited across the body and the rolled head,

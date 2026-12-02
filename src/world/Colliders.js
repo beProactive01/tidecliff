@@ -24,6 +24,7 @@ export class Colliders {
    }
  }
  _near(grid,x,z){return grid.get(Math.floor(x/16)+','+Math.floor(z/16))||[];}
+ boxesNear(x,z){return this._near(this.boxGrid,x,z);}
  removeBox(box){
   const i=this.boxes.indexOf(box);if(i<0)return;this.boxes.splice(i,1);
   for(const bucket of this.boxGrid.values()){const j=bucket.indexOf(box);if(j>=0)bucket.splice(j,1);}
@@ -70,13 +71,19 @@ export class Colliders {
 	// Highest walkable surface under (x, z) not higher than maxY.
 	groundHeightAt( x, z, maxY, pad = 0 ) {
 
-		let best = - Infinity;
-		for ( const b of (pad<=2 ? this._near(this.boxGrid,x,z) : this.boxes) ) {
+		return this.groundBoxAt( x, z, maxY, pad )?.top ?? - Infinity;
+
+	}
+
+	groundBoxAt( x, z, maxY, pad = 0 ) {
+
+		let best = null;
+		for ( const b of (pad<=2 ? this.boxesNear(x,z) : this.boxes) ) {
 
 			if ( ! b.walkable || b.top > maxY ) continue;
 			if ( Math.abs( x - b.center.x ) > b.radius + pad + 0.01 || Math.abs( z - b.center.z ) > b.radius + pad + 0.01 ) continue;
 			const [ lx, lz ] = this._toLocal( b, x, z );
-			if ( Math.abs( lx ) <= b.half.x + pad && Math.abs( lz ) <= b.half.z + pad ) best = Math.max( best, b.top );
+			if ( Math.abs( lx ) <= b.half.x + pad && Math.abs( lz ) <= b.half.z + pad && ( !best || b.top > best.top ) ) best = b;
 
 		}
 
@@ -88,7 +95,7 @@ export class Colliders {
 	resolveCapsule( pos, radius, height, stepHeight = 0.35 ) {
 
 		let hit = false;
-		for ( const b of (radius<=2 ? this._near(this.boxGrid,pos.x,pos.z) : this.boxes) ) {
+		for ( const b of (radius<=2 ? this.boxesNear(pos.x,pos.z) : this.boxes) ) {
 
 			if ( ! b.solid ) continue;
 			if ( pos.y + height < b.bottom || pos.y + stepHeight > b.top ) continue;

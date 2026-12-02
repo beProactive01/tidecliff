@@ -871,7 +871,7 @@ function createGrassMaterial( field ) {
 	// back-lit thin blades glow (evaluated in the lighting model with the shadowed light, so
 	// grass in shadow does not)
 	let back = pow( sat( dot( - in.V, frame.sunDir ) ), 4.0 );
-	s.translucency = albedo * vec3f( 1.1, 1.3, 0.6 ) * ( back * 0.3 * smoothstep( 0.2, 1.0, hf ) ) * ( 1.0 - frame.night );
+	s.translucency = albedo * vec3f( 1.1, 1.3, 0.6 ) * ( back * 0.3 * smoothstep( 0.2, 1.0, hf ) );
 `,
 	} );
 	return mat;

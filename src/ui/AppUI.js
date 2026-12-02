@@ -82,15 +82,16 @@ export class AppUI {
 		// ---------------------------------------------------------------- Ocean
 		const ocean = ui.addTab( 'ocean', 'Ocean', 'ocean' );
 		const sea = ocean.addFolder( 'Sea state', { icon: 'wind' } );
-		this.setConditions = k => {
+		this.setConditions = ( k, { keepSurfPeriod = false, rebuildSpectrum = true } = {} ) => {
 			const p = typeof k === 'string' ? SEA[ k ] : k;
 			const {wind,fetch,chop,swell,surf,period,whitecaps:foam}=p;
-			Object.assign( s, {wind,fetch,chop,swell,surf,period,whitecaps:foam} );
-			spectrum();
+			Object.assign( s, {wind,fetch,chop,swell,surf,whitecaps:foam} );
+			if ( rebuildSpectrum ) spectrum();
+			else G.windSpeed.value = s.wind;
 			whitecaps();
 			fft.choppiness.value = s.chop;
 			shore.amplitude.value = s.surf;
-			shore.period.value = s.period;
+			if ( ! keepSurfPeriod ) shore.period.value = s.period = period;
 		};
 		sea.addPresets( {
 			label: 'Conditions', active: 'Breezy',
@@ -266,7 +267,7 @@ export class AppUI {
 			: p.mode === 'deck' ? '甲板'
 			: p.mode === 'swim' ? ( app.camera.position.y < ( app.cameraWaterHeight ?? 0 ) - 0.3 ? '潜水' : '游泳' ) : '步行';
 		ui.setMode( mode );
-		if ( p.prompt ) ui.setPrompt( p.prompt.key === 'LMB' ? '左键' : p.prompt.key === 'RMB' ? '右键' : p.prompt.key, p.prompt.text );
+		if ( p.prompt && !app.expedition?.encounter?.point ) ui.setPrompt( p.prompt.key === 'LMB' ? '左键' : p.prompt.key === 'RMB' ? '右键' : p.prompt.key, p.prompt.text );
 		else ui.setPrompt( null );
 
 		const b = app.boatCtl;

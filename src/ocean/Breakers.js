@@ -3,7 +3,7 @@ import { GPU, StorageBuffer, UniformBlock, ShaderModule, ComputeKernel, Material
 import { GRAVITY, G } from '../engine/render/Frame.js';
 import { makeLaceTexture, LACE_TILE } from './SurfFoam.js';
 
-// Plunging breakers along the main beach.
+// Plunging breakers along the sandy beaches.
 //
 // Stations are laid out every ~0.6 m along the shoreline (CPU, once). Each frame a compute pass
 // marches every station's transect through the surf zone and finds the crests of the breaking
@@ -60,7 +60,7 @@ fn breakersFresnel( cosI: f32, eta: f32 ) -> f32 {
 
 export class Breakers {
 
-	constructor( renderer, { surface, shore, terrainData, sky, spray = null, clouds = null } ) {
+	constructor( renderer, { surface, shore, terrainData, sky, spray = null, clouds = null, beaches = [ {} ] } ) {
 
 		this.renderer = renderer;
 		this.surface = surface;
@@ -82,11 +82,20 @@ export class Breakers {
 		this.cameraPos = F.cameraPos;
 
 		const t0 = performance.now();
-		const st = buildStations( terrainData );
-		this.NS = st.count;
-		this.spacing = st.spacing;
-		this.stationData = st.data;
-		this.stations = new StorageBuffer( { label: 'brkStations', count: Math.max( 1, this.NS ), type: 'vec4f', data: st.data.length ? st.data : new Float32Array( 4 ) } );
+		this.spacing = 0.6;
+		const strands = beaches.map( beach => buildStations( terrainData, { ...beach, spacing: this.spacing } ) );
+		this.NS = strands.reduce( ( count, strand ) => count + strand.count, 0 );
+		this.stationData = new Float32Array( Math.max( 1, this.NS ) * 4 );
+		this.segments = [];
+		let start = 0;
+		for ( const { data, count } of strands ) {
+
+			this.stationData.set( data, start * 4 );
+			for ( let i = 0; i < count - 1; i ++ ) this.segments.push( start + i );
+			start += count;
+
+		}
+		this.stations = new StorageBuffer( { label: 'brkStations', count: Math.max( 1, this.NS ), type: 'vec4f', data: this.stationData } );
 		// per station and slot (wave parity): 3 x vec4
 		//   (root.xyz, b) (back.xyz, H) (dir.xz, trough y, wave id 1..1024 or 0 = none)
 		this.crest = new StorageBuffer( { label: 'brkCrest', count: Math.max( 1, this.NS * 6 ), type: 'vec4f' } );
@@ -141,7 +150,7 @@ fn breakersSprayShadow( p: vec3f, seedTag: f32 ) -> f32 {
 
 		}
 
-		if ( this.NS > 1 ) {
+		if ( this.segments.length ) {
 
 			this._buildKernel();
 			this._buildMesh();
@@ -293,6 +302,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	// clear both slots
 	breakersCrestW[ base + 2u ] = vec4f( 0.0 );
 	breakersCrestW[ base + 5u ] = vec4f( 0.0 );
+	if ( distance( o, breakersP.cameraPos.xz ) > breakersP.emitRange + ${ f( STEP * K ) } ) { return; }
 
 	var sPrev = 0.0;
 	for ( var k = 0; k < ${ K }; k++ ) {
@@ -578,8 +588,7 @@ fn breakersEmit( i: u32, slot: u32, root: vec3f, dir: vec2f, b: f32, H: f32, tro
 
 	_buildMesh() {
 
-		const NS = this.NS;
-		const nSeg = NS - 1;
+		const nSeg = this.segments.length;
 		const vertsPerStrip = NV * 2;
 		const nStrips = nSeg * 2;
 		const ids = new Float32Array( nStrips * vertsPerStrip * 4 );
@@ -591,7 +600,7 @@ fn breakersEmit( i: u32, slot: u32, root: vec3f, dir: vec2f, b: f32, H: f32, tro
 			const v0 = ( seg * 2 + slot ) * vertsPerStrip;
 			for ( let side = 0; side < 2; side ++ ) for ( let k = 0; k < NV; k ++ ) {
 
-				ids[ p ++ ] = seg; ids[ p ++ ] = slot; ids[ p ++ ] = side; ids[ p ++ ] = k;
+				ids[ p ++ ] = this.segments[ seg ]; ids[ p ++ ] = slot; ids[ p ++ ] = side; ids[ p ++ ] = k;
 
 			}
 
@@ -801,15 +810,15 @@ const BRK_NV: f32 = ${ f( NV ) };
 
 // Shoreline stations along the main beach: evenly spaced along the (smoothed) shoreline, each with
 // the unit direction toward the sea. Returns { data: Float32Array(n * 4) (x, z, nx, nz), count, spacing }.
-export function buildStations( terrain, { x0 = - 175, x1 = 195, spacing = 0.6 } = {} ) {
+export function buildStations( terrain, { x0 = - 175, x1 = 195, z0 = 12, z1 = - 110, spacing = 0.6 } = {} ) {
 
 	// shoreline z(x): first land found marching north from the water
 	const pts = [];
 	for ( let x = x0; x <= x1; x += 0.5 ) {
 
-		if ( terrain.heightAt( x, 12 ) > - 0.3 ) continue; // not open water in front
-		let z = 12, zs = null;
-		for ( ; z > - 110; z -= 0.5 ) {
+		if ( terrain.heightAt( x, z0 ) > - 0.3 ) continue; // not open water in front
+		let zs = null;
+		for ( let z = z0; z > z1; z -= 0.5 ) {
 
 			if ( terrain.heightAt( x, z ) > 0 ) {
 

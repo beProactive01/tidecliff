@@ -267,6 +267,11 @@ fn vegPlantMask( in: FragInput ) -> bool {
 	let s = st.x;
 	let t = st.y;
 	let fwS = fwidth( s ); // evaluated in uniform control flow, before the branches
+	let fwT = fwidth( t );
+	var edgeSample = 0.0;
+#if PASS_MAIN
+	edgeSample = foliageCoverageOffset( in.pixel, 0.5 );
+#endif
 	let aMat = in.vs.vMat;
 	let part = aMat.x; let age = aMat.y; let Ll = aMat.z; let fseed = aMat.w;
 	let seed = in.vs.vIDat.w;
@@ -290,7 +295,7 @@ fn vegPlantMask( in: FragInput ) -> bool {
 		let torn = vegNoise( vec2f( k * 0.21 + seed * 17.0, fseed * 37.0 ) ) > 0.83 - age * 0.2 && s > 0.3;
 		// sub-pixel leaflets widen instead of aliasing (fronds turn solid in the distance)
 		let hwE = max( hw, min( fwS * ( N * 0.6 ), 0.5 ) * select( 0.0, 1.0, tt < 1.0 ) );
-		let leaf = abs( fx ) < hwE && tt < 1.0 && s > 0.06 && ! split && ! torn;
+		let leaf = abs( fx ) < hwE + edgeSample * min( fwS * N, 2.0 * hwE ) && tt < 1.0 && s > 0.06 && ! split && ! torn;
 		let rachis = t * Ll < 0.026;
 		m = select( 0.0, 1.0, leaf || rachis );
 	} else if ( part > 1.5 && part < 2.5 ) {
@@ -303,7 +308,7 @@ fn vegPlantMask( in: FragInput ) -> bool {
 		let tt = t / mix( 0.8, 1.0, r2 );
 		let hw = sqrt( max( 1.0 - tt * tt, 0.0 ) ) * 0.34;
 		let hwE = max( hw, min( fwS * ( N * 0.6 ), 0.5 ) * select( 0.0, 1.0, tt < 1.0 ) );
-		let leaf = abs( fx ) < hwE && tt < 1.0 && s > 0.04;
+		let leaf = abs( fx ) < hwE + edgeSample * min( fwS * N, 2.0 * hwE ) && tt < 1.0 && s > 0.04;
 		let rachis = t * Ll < 0.006;
 		m = select( 0.0, 1.0, leaf || rachis );
 	} else if ( part > 2.5 && part < 3.5 && s >= 0.0 ) {
@@ -318,12 +323,12 @@ fn vegPlantMask( in: FragInput ) -> bool {
 		// wind-torn strips: most tears start at the margin and run in along the veins, more on older
 		// leaves; dead leaves are shredded
 		let tear = r1 < mix( 0.45 + age * 0.6, 0.95, dead ) && t > mix( 0.12, 0.75, r2 ) * mix( 1.0, 0.4, dead ) && fx > mix( 0.45, 0.37, r2 ) - dead * 0.12;
-		let edge = t < 0.985 - vegNoise( vec2f( s * 60.0, fseed * 9.0 ) ) * 0.07;
+		let edge = t < 0.985 - vegNoise( vec2f( s * 60.0, fseed * 9.0 ) ) * 0.07 + edgeSample * fwT;
 		m = select( 0.0, 1.0, ! tear && edge );
 	} else if ( part > 5.5 && s >= 0.0 ) {
 		// broadleaf blades (petioles, s < 0, are kept whole)
 		let sh = vegBroadShape( part, s, t, age, Ll, fseed, seed );
-		m = select( 0.0, 1.0, abs( t ) < sh.w && ! sh.cut );
+		m = select( 0.0, 1.0, abs( t ) < sh.w + edgeSample * fwT && ! sh.cut );
 	}
 	return m > 0.5 && vegLodDither( in.vs.vIPos, draw.params.yzw, in.pixel );
 }
@@ -407,9 +412,13 @@ fn vegPlantAlbedo( in: FragInput ) -> vec3f {
 			let lf = vegHash12( vec2f( fseed * 23.1, seed * 3.7 ) );
 			var base = mix( ${ C( 0x3f5f24 ) }, ${ C( 0x55742d ) }, iv * 0.55 + lf * 0.45 );
 			base = mix( base, ${ C( 0x7c7d35 ) }, smoothstep( 0.35, 0.6, age ) * 0.55 );
-			let vein = ( sin( s * 260.0 ) * 0.5 + 0.5 ) * 0.07;
+			// Side veins sweep from the midrib to the margin. Suppress the ridge once
+			// its spacing falls below two pixels so a distant leaf holds its colour.
+			let course = s * 204.0 - t * ( 9.0 + 3.0 * t ) + fseed;
+			let ridge = pow2( pow2( 0.5 + 0.5 * cos( course ) ) );
+			let vein = ( ridge - 0.27 ) * 0.25 * ( 1.0 - smoothstep( 1.0, 3.14, fwidth( course ) ) );
 			let mott = vegNoise( vec2f( s * 11.0 + fseed * 3.0, t * 4.0 ) );
-			var c = base * ( vein + 0.94 ) * ( mott * 0.14 + 0.93 );
+			var c = base * ( vein + 0.98 ) * ( mott * 0.14 + 0.93 );
 			c = mix( c, ${ C( 0xa9b06e ) }, smoothstep( 0.05, 0.0, t ) * 0.75 ); // midrib
 			let xs = s * 13.0 + sin( s * 31.0 + fseed * 10.0 ) * 0.35;
 			let stripEdge = smoothstep( 0.36, 0.47, abs( fract( xs ) - 0.5 ) ) * smoothstep( 0.4, 0.8, t ) * ( 0.3 + age );
@@ -503,6 +512,7 @@ export function createPlantLeafMaterial() {
 	s.translucency = vec3f( 0.0 );
 	if ( isLeaf ) { s.translucency = vegTranslucency( albedo, in.N, select( 0.3, 0.2, isBroad ), in.P ); }`,
 		shadow: 'return vegPlantMask( in );',
+		output: 'r.velocity.z = select( 0.0, 1.0, in.vs.vMat.x > 0.5 && ( in.vs.vMat.x < 4.5 || in.vs.vMat.x > 5.5 ) && in.uv.x >= 0.0 );',
 	} );
 	return mat;
 

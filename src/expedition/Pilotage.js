@@ -4,7 +4,7 @@ export const channel=[[64,36],[216,332],[360,324],[368,316],[376,308],[504,92]];
 export const reefCorrection={
  old:[{x:245,z:2002},{x:278,z:1940},{x:290,z:1850}],
  safe:[{x:278,z:2012},{x:315,z:1940},{x:321,z:1842}],
- reef:{x:278,z:1940,name:'浅礁 · 实测'},
+ reef:{x:278,z:1940,name:'确认有浅礁'},
 };
 
 export function dockMooring({x,z,dx,dz}){
@@ -12,10 +12,10 @@ export function dockMooring({x,z,dx,dz}){
 }
 
 export function pilotageStops(dock){
- const names=['白墙港长栈桥 · 登船','东南出港红灯','外航道南标','成对灯标之间','外航道北标','盐叶岛西南导灯'];
+ const names=['白墙港长栈桥','出港红灯','外海航道南边的灯','并排的两盏灯中间','外海航道北边的灯','盐叶岛西南的灯'];
  const turnRadii=[18,15,6,6,6,19];
  return [...channel.map(([x,z],i)=>({x,z,y:.5,name:names[i],radius:turnRadii[i]})),
-  {...dockMooring(dock),y:.5,name:'盐叶岛泊位 · 减速靠岸',radius:13}];
+  {...dockMooring(dock),y:.5,name:'盐叶岛靠船处',radius:13}];
 }
 
 export function advancePilotage(stops,step,position){

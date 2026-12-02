@@ -2,7 +2,7 @@ import { Vector3 } from '../../engine/index.js';
 import { Noise2D, mulberry32, smoothstep as sstep } from '../../util/Noise.js';
 import { WORLD } from '../WorldLayout.js';
 import { PATHS, polylineDistance } from '../terrain/IslandShape.js';
-import { C, lin, mulc, WOOD, buoy, ropeCoil, bucket, rowboat, oar, woodpile } from '../Props.js';
+import { C, lin, mulc, WOOD, gearStackHeight, buoy, ropeCoil, bucket, rowboat, oar, woodpile } from '../Props.js';
 import {
 	KIND, stone, minGround, driftLog, branch, plank, coconut, husk, weedMat, seagrassWrack, frond, shell, coralPiece,
 	tyre, bottle, flipFlop, ropeScrap, netScrap, wheelbarrow, plankPile, floatBuoy,
@@ -516,7 +516,7 @@ export class DebrisPlacer {
 			if ( type === 'traps' ) {
 
 				this.inst.add( 'trap', x, gy - 0.02, z, h.ry + ( rand() - 0.5 ) * 0.3, this._tone() );
-				if ( rand() < 0.7 ) this.inst.add( 'trap', x + 0.03, gy + 0.29, z, h.ry + ( rand() - 0.5 ) * 0.3, this._tone() );
+				if ( rand() < 0.7 ) this.inst.add( 'trap', x + 0.03, gy - .02 + gearStackHeight.trap, z, h.ry + ( rand() - 0.5 ) * 0.3, this._tone() );
 				this.addBox( x, gy + 0.3, z, 0.48, 0.3, 0.28, h.ry, 'trap' );
 
 			} else if ( type === 'floats' ) {
@@ -586,23 +586,25 @@ export class DebrisPlacer {
 
 			const n = 2 + Math.floor( rand() * 3 );
 			const slots = [ [ - 0.34, 0 ], [ 0.34, 0.02 ], [ 0, 0.48 ], [ 0.66, 0.5 ] ];
-			let top = 0.4;
+			let top = 0.4, support;
 			for ( let k = 0; k < n; k ++ ) {
 
 				const [ px, pz ] = at( slots[ k ][ 0 ] + ( rand() - 0.5 ) * 0.05, slots[ k ][ 1 ] * 0.45 );
-				this.inst.add( 'crate', px, g( px, pz ) - 0.02, pz, ry + ( rand() - 0.5 ) * 0.15, this._tone() );
+				const y = g( px, pz ) - .02;
+				this.inst.add( 'crate', px, y, pz, ry + ( rand() - 0.5 ) * 0.15, this._tone() );
+				if ( k === 0 ) support = { x: px, z: pz, y: y + gearStackHeight.crate };
 
 			}
 
 			// one on top
 			if ( rand() < 0.75 ) {
 
-				const [ px, pz ] = at( ( rand() - 0.5 ) * 0.3, 0 );
-				this.inst.add( 'crate', px, gy + 0.38, pz, ry + ( rand() - 0.5 ) * 0.4, this._tone() );
+				const px = support.x + ( rand() - .5 ) * .04, pz = support.z;
+				this.inst.add( 'crate', px, support.y, pz, ry + ( rand() - 0.5 ) * 0.4, this._tone() );
 				top = 0.8;
 				if ( rand() < 0.3 ) {
 
-					this.inst.add( 'crate', px + 0.02, gy + 0.76, pz, ry + ( rand() - 0.5 ) * 0.5, this._tone() );
+					this.inst.add( 'crate', px + 0.02, support.y + gearStackHeight.crate, pz, ry + ( rand() - 0.5 ) * 0.5, this._tone() );
 					top = 1.18;
 
 				}
@@ -644,11 +646,13 @@ export class DebrisPlacer {
 		} else if ( type === 'traps' ) {
 
 			const n = 2 + Math.floor( rand() * 3 );
-			const y = gy - 0.02;
+			let support;
 			for ( let k = 0; k < n; k ++ ) {
 
-				const [ px, pz ] = at( k < 2 ? ( k - 0.5 ) * 0.96 * ( n > 1 ? 1 : 0 ) : ( rand() - 0.5 ) * 0.4, 0 );
-				const yy = k < 2 ? g( px, pz ) - 0.02 : y + 0.31 * ( k - 1 );
+				let [ px, pz ] = at( k < 2 ? ( k - 0.5 ) * 0.96 * ( n > 1 ? 1 : 0 ) : ( rand() - 0.5 ) * 0.4, 0 );
+				if ( k >= 2 ) { px = support.x; pz = support.z; }
+				const yy = k < 2 ? g( px, pz ) - .02 : support.y;
+				support = { x: px, z: pz, y: yy + gearStackHeight.trap };
 				this.inst.add( 'trap', px, yy, pz, ry + ( rand() - 0.5 ) * 0.2, this._tone() );
 
 			}

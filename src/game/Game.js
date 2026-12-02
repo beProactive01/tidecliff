@@ -15,7 +15,6 @@ import { Guide } from './Guide.js';
 
 // how long the catch card stays up unless dismissed (ms)
 const CATCH_CARD_MS = 9000;
-const shoreChecks = [ [ 0, 0 ], [ 6, 0 ], [ -6, 0 ], [ 0, 6 ], [ 0, -6 ], [ 4, 4 ], [ -4, 4 ], [ 4, -4 ], [ -4, -4 ] ];
 
 // The fishing game on top of the world:
 //   R          take out / put away the rod (on foot, on the pier, on the boat's deck)
@@ -134,6 +133,8 @@ export class Game {
 	get canFish() {
 
 		const app = this.app, p = app.player;
+		const voyage = app.expedition;
+		if ( voyage?.encounter?.point || voyage?.ferryCrisis || voyage?.state?.detention?.phase === 'held' ) return false;
 		return ! app.freeCam && ( p.mode === 'walk' || p.mode === 'deck' ) && ! ( app.ui && app.ui.ui && app.ui.ui._photo );
 
 	}
@@ -287,16 +288,8 @@ export class Game {
 
 	prompt() {
 
-		const rod = this.rod, p = this.app.player;
-		if ( ! rod.equipped ) {
-
-			const water = ( p.waterMean ?? 0 ) - .45;
-			const terrain = this.app.terrainData, pos = p.position;
-			const byWater = p.mode === 'deck' || ( p.mode === 'walk' &&
-				shoreChecks.some( ( [ x, z ] ) => terrain.heightAt( pos.x + x, pos.z + z ) < water ) );
-			return byWater ? { key: 'R', text: '拿出鱼竿' } : null;
-
-		}
+		const rod = this.rod;
+		if ( ! rod.equipped ) return null;
 
 		const b = this.bite;
 		switch ( rod.state ) {

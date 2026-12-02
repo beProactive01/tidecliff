@@ -975,9 +975,11 @@ function buildBarrelProto( B ) {
 
 }
 
+export const gearStackHeight = { crate: 0.4, trap: 0.30 };
+
 function buildCrateProto( B ) {
 
-	const w = 0.62, d = 0.42, h = 0.4;
+	const w = 0.62, d = 0.42, h = gearStackHeight.crate;
 	const wd = ( s ) => WOOD( s, 0.65, 0, 0 );
 	for ( const sx of [ - 1, 1 ] ) for ( const sz of [ - 1, 1 ] ) {
 
@@ -1001,7 +1003,7 @@ function buildCrateProto( B ) {
 function buildTrapProto( B ) {
 
 	// wooden slat lobster pot: 0.9 long (x), 0.5 wide (z), half-round top
-	const L = 0.9, W = 0.5, R = 0.25;
+	const L = 0.9, W = 0.5, R = gearStackHeight.trap - 0.05;
 	const wd = ( s ) => WOOD( s, 0.8, 0, 0 );
 	for ( const sz of [ - 1, 1 ] ) B.box( 'wood', 0, 0.025, sz * ( W / 2 - 0.02 ), L, 0.05, 0.04, { grain: 0, data: wd( 0.1 + sz * 0.1 ) } );
 	for ( let i = 0; i < 5; i ++ ) B.box( 'wood', 0, 0.052, - W / 2 + 0.06 + i * 0.095, L - 0.04, 0.012, 0.06, { grain: 0, data: wd( 0.3 + i * 0.05 ) } );

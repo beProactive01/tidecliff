@@ -89,7 +89,7 @@ export function plantLandingThickets(art,islands,batch) {
   const z=centres.reduce((total,v)=>total+v[1],0)/centres.length;
   const radius=Math.max(...centres.map(([cx,cz])=>Math.hypot(x-cx,z-cz)));
   const trunks=['tree-fern','banana-plant'].includes(type)?positions:null;
-  const slot={args:[type,x,z],range:62+radius,trunks};
+  const slot={args:[type,x,z],range:62+radius,trunks,placements:positions};
   slot.load=async()=>{
    const obj=await batch(art,type,positions);
    for(const i of slot.felled||[])obj.hidePlant(i);

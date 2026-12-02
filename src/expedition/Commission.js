@@ -6,16 +6,16 @@ import {format} from './Voyage.js';
 export const boards=[
  {id:'port',name:'白墙港委托板',offers:[
   {need:{fish_raw:3},give:{salt:3,boiled_water:1},text:'鱼摊：三条生鱼换三份盐和一壶饮用水。'},
-  {need:{empty_shell:5},give:{old_cloth:2},text:'织补匠：五个空贝壳换两块织物。'},
+  {need:{empty_shell:5},give:{old_cloth:2},text:'织补匠：五个空贝壳换两块旧布。'},
   {need:{carpentry_wood:4},give:{fixing_pin:1},text:'修船工：四根木材换一枚固定销。'}]},
  {id:'salt',name:'盐场委托板',offers:[
   {need:{berries:6},give:{boiled_water:3},text:'盐工：六颗浆果换三份饮用水。'},
-  {need:{raw_water:6},give:{salt:4},text:'盐场：六份原水换四份盐。'},
+  {need:{raw_water:6},give:{salt:4},text:'盐场：六份没煮的水换四份盐。'},
   {need:{driftwood:5},give:{mortar:2},text:'修渠工：五根漂木换两份灰泥。'}]},
  {id:'reef',name:'南礁委托板',offers:[
-  {need:{seaweed:4},give:{rope:2},text:'沈工：四束海藻换两根简绳。'},
+  {need:{seaweed:4},give:{rope:2},text:'沈工：四束海藻换两根绳子。'},
   {need:{fish_raw:2},give:{trip_food:2},text:'修船棚：两条生鱼换两份干粮。'},
-  {need:{glass:1},give:{copper:2},text:'灯匠：一块玻璃换两片铜触片。'}]},
+  {need:{glass:1},give:{copper:2},text:'灯匠：一块玻璃换两片铜。'}]},
 ];
 export const boardById=id=>boards.find(b=>b.id===id);
 const dayOf=clock=>Math.floor(clock/1440);
@@ -25,7 +25,7 @@ export function boardStatus(s,board){
  if(st.day!==dayOf(s.clock)){st.day=dayOf(s.clock);st.done={};}
  return st;
 }
-export const offerLine=o=>o.text+'　需 '+format(o.need);
+export const offerLine=o=>o.text;
 // Barter one offer: consumes `need`, grants `give`, marks it done for today. Returns the player-facing message.
 export function takeOffer(s,board,i){
  const offer=board.offers[i];if(!offer)return '这块板上没有这项委托。';

@@ -1,8 +1,19 @@
-import { Group, Mesh, Vector3 } from '../engine/index.js';
+import { Group, Mesh, Vector3, Quaternion } from '../engine/index.js';
 import { SkinnedModel } from '../engine/render/Skinning.js';
 import { loadGLB } from '../engine/loaders/GLTF.js';
 import { prepare, mergePrepared, cylinder, sphere, roundedBox, box, rod, mat4 } from '../world/boat/GeoKit.js';
 import { createPropMaterial, PAT } from './GameMaterials.js';
+import {bindVendorGrip,placeGripHand,weaponContacts} from './VendorGrip.js';
+import {gripCenter} from '../player/GripPose.js';
+import {setWeaponDraw} from '../player/WeaponModels.js';
+import { Limb } from '../player/BodyIK.js';
+
+const goal=new Vector3(),pole=new Vector3(),turn=new Quaternion(),axis=new Vector3(1,0,0);
+
+function combatRig(skin){
+	return ['L','R'].map(side=>['UpperArm Forearm Hand','Thigh Calf Foot'].map(names=>
+		new Limb(skin,names.split(' ').map(name=>side+' '+name))));
+}
 
 // A trader the player talks to (E within `radius`). Swappable: `model` is a slot (a Group) that
 // holds the stand-in figure; setModel( obj ) replaces it. loadCharacter( url ) swaps in a skinned,
@@ -41,11 +52,14 @@ export class Vendor {
 	}
 
 	// clips: { idle, talk, greet } clip names in the GLB
-	async loadCharacter( url, { idle = 'idle_neutral_01', talk = 'gestic_talk_relaxed_01', greet = 'wave_01', listen = null } = {} ) {
+	async loadCharacter( url, { idle = 'idle_neutral_01', talk = 'gestic_talk_relaxed_01', greet = 'wave_01', listen = null, lookTint = null } = {} ) {
 
 		const model = await SkinnedModel.create( await loadGLB( url ) );
 		// on land, never under water: no caustics / wave lookups in their shaders
 		for ( const m of model.materials ) m.underwaterLighting = 'lite';
+		if(lookTint!==null){
+			for(const mesh of model.meshes)if(mesh.name==='skinned:body')mesh.material.color.setHex(lookTint);
+		}
 		this.clips = { idle, talk, greet, listen };
 		model.play( idle, { fade: 0.01, from: Math.random() * model.clipDuration( idle ) } );
 		// pose right away: far from the player the animation holds, and the rest pose is a T-pose
@@ -62,8 +76,32 @@ export class Vendor {
 		this.model.clear();
 		this.model.add( obj );
 		this.figure = obj;
+		if(this.heldWeapon)this.figure.add(this.heldWeapon);
 
 	}
+
+ equip(id,mesh){
+  this.heldWeapon?.removeFromParent();this.weaponId=id;this.heldWeapon=mesh;this.weaponDraw=this.weaponLoaded=undefined;
+  this.weaponGrip=new Vector3();this.weaponSupport=new Vector3();
+  weaponContacts(id,0,0,mesh,this.weaponGrip,this.weaponSupport);
+  this.figure.add(mesh);this.poseWeapon(0,0);
+ }
+
+ poseWeapon(draw,strike){
+  const mesh=this.heldWeapon;if(!mesh)return;
+  const bow=this.weaponId==='bow',hand=bow?'Bip01 L Hand':'Bip01 R Hand';
+  if(this.gripHands)gripCenter(this.character,this.gripHands[bow?0:1],mesh.position);
+  else if(!this.character?.nodeWorld(hand,mesh.position))mesh.position.set(bow?.29:-.30,1.07,.24);
+  // Imported fighters face +Z. The hand socket owns translation, while the attack animation
+  // directs the tip. The same metre-scale models are used in both camera perspectives.
+  if(bow){
+   const loaded=this.combatPose?.loaded!==false;
+   if(this.weaponDraw!==draw||this.weaponLoaded!==loaded){
+    setWeaponDraw(mesh,draw,loaded);this.weaponDraw=draw;this.weaponLoaded=loaded;
+   }
+  }
+
+ }
 
 	inRange( p ) {
 
@@ -102,6 +140,43 @@ export class Vendor {
 				return;
 
 			}
+			if(this.combatPose){
+				if(c.current!==K.idle)c.play(K.idle,{fade:.04});
+				if(!this.combatRig){
+     c.update(.06);this.combatRig=combatRig(c);
+     if(this.heldWeapon){
+      this.gripHands=['L','R'].map((side,i)=>bindVendorGrip(c,side,this.combatRig[i][0]));
+     }
+    }
+				const {windup=0,attack=0,recoil=0,walk=0}=this.combatPose;
+				this.combatStride=(this.combatStride||0)+dt*(6+6*walk);
+    if(this.heldWeapon)weaponContacts(this.weaponId,windup,attack,this.heldWeapon,this.weaponGrip,this.weaponSupport);
+				f.rotation.y=0;
+				f.rotation.x=.14*attack-.13*windup-.25*recoil;
+				c.update(dt,()=>{
+					for(let i=0;i<2;i++){
+						const [arm,leg]=this.combatRig[i],sign=i?-1:1,cycle=this.combatStride+i*Math.PI;
+						const jab=i?attack:attack*.2;
+						goal.set(sign*(.27-.12*jab+.10*recoil),1.31+.10*windup+.07*recoil,.39+.25*jab-.16*windup-.19*recoil);
+						const main=this.weaponId==='bow'?i===0:i===1;
+						if(this.gripHands&&(main||this.weaponId==='spear'||this.weaponId==='bow')){
+							const contact=main?this.weaponGrip:this.weaponSupport;
+							pole.set(sign*.75,this.weaponId==='bow'&&!main ? .2 : -.52,this.weaponId==='bow'&&!main?-.55:.14);
+							placeGripHand(c,arm,this.gripHands[i],this.weaponId,main,contact,this.heldWeapon.quaternion,pole);
+						}else{
+							turn.setFromAxisAngle(axis,1.10+.7*jab).multiply(arm.rest[2]);
+							arm.place(goal,pole.set(sign*.7,-.65,.12),turn);
+						}
+						goal.copy(leg.tip);goal.z+=Math.sin(cycle)*walk*.23;
+						goal.y+=Math.max(0,Math.cos(cycle))*walk*.11;
+						leg.place(goal,pole.set(sign*.05,0,1),leg.rest[2]);
+					}
+				});
+				this.poseWeapon(windup,attack);
+				this._near=true;
+				return;
+			}
+			f.rotation.x=0;
 
 			const near = d2 < ( this.radius + 3 ) ** 2;
 			if ( near && ! this._near && K.greet && ! this.talking ) c.play( K.greet, { fade: 0.35, loop: false } );
@@ -121,6 +196,7 @@ export class Vendor {
 		}
 
 		f.rotation.y = this._yawOff + Math.sin( this._t * 0.37 ) * 0.05;
+		if(this.combatPose)this.poseWeapon(this.combatPose.windup||0,this.combatPose.attack||0);
 		f.rotation.z = Math.sin( this._t * 0.23 ) * 0.02;
 		f.scale.y = 1 + Math.sin( this._t * 1.6 ) * 0.006;
 

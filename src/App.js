@@ -152,7 +152,10 @@ export class App {
 		}
 
 		await progress( 0.19, 'Rolling in the swell…' );
-		this.shoreField = computeShoreField( this.terrainData, { res: 512, swellDir: [ WORLD.swellDir.x, WORLD.swellDir.y ] } );
+		this.shoreField = computeShoreField( this.terrainData, {
+			res: this.terrainData.size / 4, // keep the original 4 m spacing across the expanded map
+			swellDir: [ WORLD.swellDir.x, WORLD.swellDir.y ],
+		} );
 		this.terrainGPU = new TerrainGPU( this.terrainData, this.shoreField, this.vegetation );
 		// terrain and rocks apply the heightfield sun shadow (long hill shadows) in their own lighting
 		this.terrain = new Terrain( { scene, terrainData: this.terrainData, terrainGPU: this.terrainGPU, renderer } );
@@ -292,6 +295,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this.breakers = new Breakers( renderer, {
 			surface: this.surface, shore: this.shore, terrainData: this.terrainData, sky: this.sky,
 			spray: this.spray, clouds: this.clouds,
+			beaches: [ {}, { x0: -85, x1: 65, z0: 600, z1: 505 } ],
 		} );
 		scene.add( this.breakers.mesh );
 		// dust, pollen, salt aerosol, seed fluff and gnats drifting around the camera
@@ -638,7 +642,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		if ( this.input.hit( 'KeyL' ) ) {
 
 			const g=this.expedition;
-   if(this.localLights.flashlight.on){this.localLights.toggleFlashlight(false);g.book.feedback('提灯已熄灭。');}
+   if(this.localLights.flashlight.on){this.localLights.toggleFlashlight(false);}
    else if(g.state.lampUntil>g.state.clock){this.localLights.toggleFlashlight(true);}
    else g.book.feedback(g.use(g.state.bag.lantern?'lantern':'torch'));
 
@@ -690,7 +694,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		const conditions = this.expedition.sea.conditions;
 		const sheltered = ! this.freeCam && this.expedition.rainSheltered;
 		this.rain.update( dt, sheltered ? 0 : conditions.rain, this.camera.position.y > ( this.cameraWaterHeight ?? 0 ) );
-		if ( this.shoreSim ) this.shoreSim.update();
+		if ( this.shoreSim ) this.shoreSim.update( this.camera.position );
 		this.underwaterLighting.update( this.camera );
 		this.breakers.update( this.camera );
 		this.spray.update();

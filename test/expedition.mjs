@@ -1,6 +1,10 @@
+import {ledAway,settleSaltRescue} from '../src/expedition/SaltRescue.js';
 import {apparatus,operationFor,saltWaterLevel,turnDial} from '../src/expedition/FieldOperations.js';
 import assert from 'node:assert/strict';
 import {Voyage, pieces, recipeList} from '../src/expedition/Voyage.js';
+import {craftBatch, planCraft} from '../src/expedition/Crafting.js';
+import {weapons,equippedWeapon} from '../src/expedition/Weapons.js';
+import {detain,releaseDetention,reclaimKit} from '../src/expedition/Detention.js';
 import {openingStep} from '../src/expedition/Opening.js';
 import {sites,route,resources,firstPier} from '../src/expedition/Route.js';
 import {TerrainData} from '../src/world/TerrainData.js';
@@ -8,7 +12,22 @@ import {islands} from '../src/expedition/Archipelago.js';
 import {inSunkenReefChannel,sunkenReefPoint} from '../src/expedition/SunkenReef.js';
 import {advancePilotage,pilotageStops,reefCorrection} from '../src/expedition/Pilotage.js';
 import {landings} from '../src/expedition/Trails.js';
+import {ferryCrate,ferrySignal,finishFirstFerry,firstFerryActive,moveFerryCrate} from '../src/expedition/FirstFerry.js';
 const terrain=new TerrainData();
+{
+ const staff='水到第二格。给船打一长两短。';
+ const caveTitle='低潮海拱 · 洞顶刻线';
+ const caveText='石柱上的两道贝壳带之间，有一条背浪的退路。浪头盖住低门时，从旁边的高口回岸。';
+ const s=new Voyage({step:2,known:{staff,tide_arch:caveText},journal:[
+  {title:'去东北岸看水位尺',text:staff},
+  {title:caveTitle,text:caveText},
+ ]});
+ assert.match(s.journal[0].text,/回栈桥把信号灯打开/);
+ assert.equal(s.journal[1].title,'退潮时能进的海洞');
+ assert.equal(s.journal[1].text,s.visit(sites.find(p=>p.id==='tide_arch')).text);
+ const signal=s.visit(s.target);
+ assert(signal.done);assert.equal(signal.choices,undefined);assert.equal(s.target.id,'harbor');
+}
 // The wreck-side channel opens at both ends and the parallel rock benches
 // rise on each side without shifting the site or turning the slot into dry land.
 {
@@ -53,7 +72,72 @@ const terrain=new TerrainData();
  assert.equal(saved.recipeFor(cook),cook);assert.equal(saved.recipeFor(bait),bait);
  assert.match(saved.craft(bait,[]),/^制成/);assert.equal(saved.bag.fish_raw,0);assert.equal(saved.bag.salt,0);
 }
-assert.equal(recipeList.length,47);
+assert.equal(recipeList.length,52);
+{
+ const recipe=id=>recipeList.find(r=>r.out===id);
+ const s=new Voyage({bag:{driftwood:4,carpentry_flint:2,plant_fiber:3}});
+ assert.deepEqual(Object.keys(weapons).sort(),['bow','club','spear','speargun','stone_sword']);
+ assert.equal(craftBatch(s,recipe('club'),[],1).made,1);
+ assert.equal(equippedWeapon(s).id,'club');
+ assert.equal(craftBatch(s,recipe('spear'),[],1).made,1);
+ assert.equal(equippedWeapon(s).id,'club');
+ assert.equal(s.bag.rope,0); // Intermediate rope was made and consumed.
+ s.use('spear');assert.equal(equippedWeapon(s).id,'spear');
+ s.use('spear');assert.equal(equippedWeapon(new Voyage(JSON.parse(JSON.stringify(s)))),null);
+ assert.equal(equippedWeapon(new Voyage({bag:{spear:1}})).id,'spear');
+ assert.equal(craftBatch(s,recipe('stone_sword'),[],1).made,0);
+ assert.equal(craftBatch(s,recipe('arrow'),[],1).made,0);
+ s.tier=2;s.transfer({carpentry_wood:2,plant_fiber:6,workshop_resin:1});
+ assert.equal(craftBatch(s,recipe('bow'),[],1).made,0);
+ assert.equal(craftBatch(s,recipe('bow'),['bench'],1).made,1);
+ assert.equal(equippedWeapon(s),null); // Crafting respects an explicitly empty hand.
+ assert.equal(craftBatch(s,recipe('arrow'),[],1).made,6);
+ s.use('bow');detain(s);assert.equal(equippedWeapon(s),null);assert.equal(s.bag.arrow,0);
+ const loaded=new Voyage(JSON.parse(JSON.stringify(s)));
+ releaseDetention(loaded,false);assert.equal(loaded.bag.bow,0);reclaimKit(loaded);
+ assert.equal(equippedWeapon(loaded).id,'bow');assert.equal(loaded.bag.arrow,6);
+ reclaimKit(loaded);assert.equal(loaded.bag.arrow,6);
+ loaded.bag.club=2;loaded.wear={club:15};assert(loaded.workTool('club'));
+ assert.equal(loaded.bag.club,1);assert.equal(loaded.wear.club,0);
+ loaded.wear.club=16;loaded.transfer({driftwood:1});assert.equal(craftBatch(loaded,recipe('club'),[],1).made,1);
+ assert.equal(loaded.wear.club,0);assert.equal(loaded.bag.club,1);
+ const late=new Voyage({bag:{bench_board:1,fixing_pin:2,reinforced_rope:1},tier:2});
+ assert.equal(craftBatch(late,recipe('speargun'),['bench'],1).made,0);
+ late.tier=3;assert.equal(craftBatch(late,recipe('speargun'),['bench'],1).made,1);
+}
+
+{
+ const recipe=id=>recipeList.find(r=>r.id===id);
+ const s=new Voyage({tier:2,bag:{rope:1,plant_fiber:9,workshop_resin:2},lesson:{}});
+ const reinforced=recipe('R17');
+ assert.deepEqual(planCraft(s,reinforced,['bench'],2).consumed,{rope:1,plant_fiber:9,workshop_resin:2});
+ assert.deepEqual(planCraft(s,reinforced,['bench'],2).parts,{rope:3});
+ assert.equal(planCraft(s,reinforced,[],2).recipe,reinforced);
+ const before=JSON.stringify(s);
+ assert.deepEqual(planCraft(s,reinforced,['bench'],3).missing,[['plant_fiber',6]]);
+ assert.equal(craftBatch(s,reinforced,['bench'],3).made,0);
+ assert.equal(JSON.stringify(s),before);
+ assert.equal(craftBatch(s,reinforced,['bench'],2).made,2);
+ assert.equal(s.bag.reinforced_rope,2);assert.equal(s.lesson.tied,true);
+ assert.equal(s.bag.rope,0);assert.equal(s.bag.plant_fiber,0);
+ const boards=new Voyage({tier:2,bag:{carpentry_wood:2,workshop_resin:1}});
+ assert.deepEqual(planCraft(boards,recipe('R19'),['bench']).parts,{bench_board:3});
+ assert.equal(craftBatch(boards,recipe('R19'),['bench'],1).made,2);
+ assert.equal(boards.bag.bench_board,1);
+ const soup=new Voyage({tier:1,bag:{berries:2,raw_water:2,wet_clay:2,fire_sand:1}});
+ assert.deepEqual(planCraft(soup,recipe('R42'),['fire']).parts,{clay_bowl:1,boiled_water:2});
+ assert.equal(craftBatch(soup,recipe('R42'),['fire'],1).made,2);
+ assert.equal(soup.bag.clay_bowl,1);assert.equal(soup.bag.boiled_water,1);
+ const lens=new Voyage({tier:5,bag:{lens_glass:2,mortar:2,copper:1,workshop_iron:1,workshop_resin:1}});
+ const missingForge=planCraft(lens,recipe('R39'),['optics']);
+ assert.equal(missingForge.status,'缺工位');assert.equal(missingForge.recipe.at,'forge');
+ assert.equal(craftBatch(lens,recipe('R39'),['optics','forge'],1).made,1);
+ const bait=new Voyage({tier:3,bag:{spoiled_food:1,fish_raw:1,seawater:2}});
+ assert.equal(craftBatch(bait,recipe('R14'),['stove'],2).made,0);
+ assert.equal(bait.bag.spoiled_food,1);assert.equal(bait.bag.seawater,2);
+ assert.equal(craftBatch(bait,recipe('R14'),['stove'],1).made,4);
+ assert.equal(bait.bag.fish_raw,1);assert.equal(bait.bag.salt,1);
+}
 assert.equal(new Set(pieces.map(p=>p.id)).size,40);
 assert.equal(sites.filter(s=>/^F\d/.test(s.id)).length,18);
 for(const a of islands){assert(terrain.heightAt(a.x,a.z)>1);assert(terrain.heightAt(a.x,a.z+a.r*1.5)<0);}
@@ -61,7 +145,30 @@ for(const p of sites.filter(p=>!['soundings','buoy_line','roster','wind','archiv
  if(p.id==='harbor'){
   assert.equal(p.y,firstPier.top);
   assert(Math.abs(p.x-firstPier.x)<firstPier.width/2&&Math.abs(p.z-firstPier.z)<firstPier.length/2,p.name);
+ }else if(['ferry_return','ferry-out'].includes(p.id)){
+  assert.equal(p.y,2.3);assert(Math.abs(p.x-55)<1.3&&p.z>=-64&&p.z<=40,p.name);
  }else assert(terrain.heightAt(p.x,p.z)>-.6,p.name);
+}
+{
+ const s=new Voyage({clock:125});
+ for(const id of ['wreck','staff','bell']){
+  const p=sites.find(v=>v.id===id);assert(s.visit(p,p.answer).done);
+ }
+ assert(firstFerryActive(s));assert.equal(s.firstFerry.until,180);
+ assert(!s.visit(s.target).done);
+ assert(terrain.heightAt(ferrySignal.x,ferrySignal.z)>4);
+ const float={...ferryCrate};
+ s.tick(20,false,false);moveFerryCrate(float,s);
+ assert(float.z>ferryCrate.z&&terrain.heightAt(float.x,float.z)<-2);
+ const old=new Voyage(JSON.parse(JSON.stringify(s)));
+ delete old.firstFerry;
+ assert(old.visit(old.target).done);
+ const restored=new Voyage(JSON.parse(JSON.stringify(s)));
+ assert.equal(restored.firstFerry.until,180);
+ restored.clock=restored.firstFerry.until;
+ assert.match(finishFirstFerry(restored,'crate'),/漂出了海湾/);
+ assert(!restored.bag.trip_food);
+ assert(restored.visit(restored.target).done);
 }
 for(const end of [0,1]){
  let s=new Voyage(),clock=0;const at=['hand'];
@@ -77,7 +184,15 @@ for(const end of [0,1]){
   while((s.bag[out]||0)<n){for(const [k,v] of Object.entries(r.cost))craft(k,v);assert.match(s.craft(r,at),/^制成/);}
  };
  for(const p of route){
+  if(s.borrowedBoat&&['keel','planks','seams','launch'].includes(p.id))continue;
   assert.equal(s.target.id,p.id);
+  if(p.id==='tang'){assert(!s.visit(p).done);assert(settleSaltRescue(s,end?'fought':'lured'));}
+  if(p.id==='harbor'){
+   const food=s.bag.trip_food||0;
+   assert(finishFirstFerry(s,end?'signal':'crate'));
+   assert.equal(s.bag.trip_food||0,food+(end?0:2));
+   assert.equal(finishFirstFerry(s,'crate'),undefined);
+  }
   if(p.id==='cut_route'&&end===0){const d=pieces.find(b=>b.id==='B25');craft('driftwood',9);s.build(d,{x:-71,z:-193,y:2,yaw:-.8});}
   if(p.camp){for(const id of ['B02','B04']){const d=pieces.find(v=>v.id===id);for(const[k,v]of Object.entries(d.cost))craft(k,v);assert.equal(s.build(d,{x:42,y:2,z:-77,yaw:0}).id,id);}at.push('fire','bench');}
   for(const [k,v] of Object.entries(p.cost||{}))craft(k,v);if(p.tool&&!s.bag[p.tool])craft(p.tool,1);
@@ -109,47 +224,35 @@ for(const end of [0,1]){
  assert.match(loaded.strike(untouched),/养护/);assert.equal(loaded.harvest.other,undefined);
 }
 
-// A player can pick fruit early, spend materials and reload halfway through the lesson.
+// The first minute opens the story and teaches water in context. A veteran's
+// save can pass the staff or arrive mid-boat-build without replaying lessons.
 {
- const game={state:new Voyage({lesson:{}}),app:{player:{position:{x:-6,z:528}}},resourceSites:resources,art:{points:sites}};
- const guide=()=>openingStep(game);
- const rope=recipeList.find(r=>r.id==='R02'),bed=pieces.find(p=>p.id==='B01');
- const berries=resources.find(p=>p.id==='first-berries'),pose={x:5,y:1,z:520,yaw:0};
- const s=game.state;
- assert.equal(guide().site.id,'first-drift');
- s.craft(rope,[]);s.use('berries');
- assert.deepEqual(s.lesson,{});
- s.gather(berries);s.use('berries');s.gather(guide().site);
- assert.equal(guide().recipe,rope.id);
- s.craft(rope,[]);
- assert.equal(guide().site.id,'first-grove');
- s.gather(guide().site);assert.equal(guide().site.id,'first-quarry');
- s.gather(guide().site);
- const axe=recipeList.find(r=>r.out==='axe');
- assert.equal(guide().recipe,axe.id);
- s.craft(axe,[]);
- assert.equal(s.bag.axe,1);
- assert.equal(guide().recipe,rope.id);
- s.craft(rope,[]);
- assert.equal(guide().piece,bed.id);
- s.build(bed,{err:'坡太陡'});assert.equal(s.lesson.camped,undefined);
- s.transfer({plant_fiber:-s.bag.plant_fiber});
- assert.ok(guide().site.gift.plant_fiber);
- s.gather(guide().site);
- s.build(bed,pose);
- game.state=new Voyage(JSON.parse(JSON.stringify(s)));
- assert.equal(guide().site.id,'wreck');
- game.state.visit(guide().site);
- assert.equal(guide().item,'boiled_water');
- game.state.use('boiled_water');assert.equal(guide(),null);
- assert.equal(game.state.step,1);assert.equal(game.state.pieces.length,1);
- const old=JSON.parse(JSON.stringify(game.state));
- delete old.bag.axe;delete old.lesson.axe;
- game.state=new Voyage(old);assert.equal(guide(),null);
- game.state=new Voyage();assert.equal(guide().site.id,'wreck');
- game.state.visit(guide().site);assert.equal(guide(),null);
+ const g={state:new Voyage({lesson:{},water:58}),art:{points:sites},app:{player:{position:{x:42,z:-77}}}};
+ assert.equal(openingStep(g).site.id,'wreck');
+ g.state.visit(openingStep(g).site);assert.equal(openingStep(g).item,'boiled_water');
+ g.state.use('boiled_water');assert.equal(openingStep(g),null);
+ g.state=new Voyage({step:route.findIndex(p=>p.id==='camp'),lesson:{}});
+ assert.equal(openingStep(g).piece,'B02');g.state.pieces.push({id:'B02'});assert.equal(openingStep(g).piece,'B04');
+ g.app.player.position.x=300;assert.equal(openingStep(g),null);
+ const hull=new Voyage({step:route.findIndex(p=>p.id==='slip')});
+ assert(hull.visit(hull.target,0).done);assert.equal(hull.hull,55);assert.equal(hull.target.id,'salt_ditch');assert(hull.has('launch'));
+ const built=new Voyage({step:route.findIndex(p=>p.id==='keel')});assert.equal(openingStep({...g,state:built}),null);assert(!built.visit(built.target).done);
 }
-
+{
+ const people={x:0,z:0};
+ assert(!ledAway(people,{x:0,z:2},{x:0,z:15}));
+ assert(!ledAway(people,{x:0,z:13},{x:0,z:24}));
+ assert(ledAway(people,{x:0,z:13},{x:0,z:16}));
+ for(const result of ['fought','lured','evacuated']){
+  const s=new Voyage({step:route.findIndex(p=>p.id==='tang')});
+  assert(settleSaltRescue(s,result));const before=JSON.stringify(s);
+  assert(!settleSaltRescue(s,'lured'));assert.equal(JSON.stringify(s),before);
+  const restored=new Voyage(JSON.parse(before));
+  assert.equal(restored.bag.trip_food||0,result==='lured'?2:0);
+  assert.equal(restored.bag.warm_cloth||0,result==='fought'?1:0);
+  assert(restored.visit(restored.target).done);assert.equal(restored.bag.zhou_letter,1);
+ }
+}
 
 // The chart's two marked tracks use the actual seabed, and passage survives a readback.
 {
@@ -190,7 +293,7 @@ for(const end of [0,1]){
  assert.equal(total(pile.gift),37);assert.ok(pile.supply&&spring.supply);assert.equal(find.supply,undefined);
  s.gather(pile);assert.equal(s.bag.plant_fiber,17);assert.equal(s.bag.berries,8);
  s.clock=s.cool[pile.id];const looted=s.gather(pile);assert.equal(s.bag.plant_fiber,22);assert.equal(s.bag.berries,10);assert.equal(s.cool[pile.id]-s.clock,2880);
- assert.match(s.resourceStatus(pile),/48 分钟.*2 个游戏日/);assert(looted.includes(s.resourceStatus(pile)));
+ assert.match(s.resourceStatus(pile),/48 分钟.*2 个游戏日/);assert.match(looted,/植物纤维 ×5/);
  assert(s.gather(pile).includes(s.resourceStatus(pile)));
  let before=s.bag.berries;s.gather(find);assert.equal(s.bag.berries,before+4);s.clock=s.cool[find.id];s.gather(find);assert.equal(s.bag.berries,before+8);
  s.gather(spring);assert.equal(s.bag.boiled_water,2);assert.equal(s.cool[spring.id]-s.clock,150);
@@ -260,6 +363,6 @@ for(const end of [0,1]){
  const p=new Voyage({bag:{spoiled_food:1}});assert.match(p.harvestPlot(),/还没有菜畦/);assert.match(p.plantPlot(true),/施了肥/);assert.equal(p.plot.at,720);assert.equal(p.bag.spoiled_food,0);
  assert.match(p.harvestPlot(),/还在长/);p.clock=721;assert.match(p.harvestPlot(),/盐生菜 ×2/);assert.equal(p.plot,null);p.food=50;assert.match(p.use('salt_lettuce'),/使用了/);assert.equal(p.food,70);
  p.clock=1000;assert.match(p.plantPlot(false),/一天后/);assert.equal(p.plot.at,2440);
- for(const id of ['ferry-salt','ferry-reef','ferry-cape','ferry-out']){const f=sites.find(p=>p.id===id);assert(f&&f.kind==='ferry'&&f.fare.trip_food===3,id);assert(terrain.heightAt(f.x,f.z)>-0.6,id+' on land');}
+ for(const id of ['ferry-salt','ferry-reef','ferry-cape','ferry-out']){const f=sites.find(p=>p.id===id);assert(f&&f.kind==='ferry'&&f.fare.trip_food===3,id);if(id==='ferry-out')assert.equal(f.y,2.3,'ticket counter on the pier deck');else assert(terrain.heightAt(f.x,f.z)>-0.6,id+' on land');}
  const plot=sites.find(p=>p.id==='salt-plot');assert(plot.plot&&terrain.heightAt(plot.x,plot.z)>0);
 }

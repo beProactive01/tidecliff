@@ -8,7 +8,7 @@ import { buildBoardwalk } from './village/Boardwalk.js';
 import { buildPier, PIER } from './Pier.js';
 import { G } from '../engine/render/Frame.js';
 import {
-	InstancedProps, Rand, lin, C, WOOD, rowboat, netRack, fishRack, fence, laundryLine, oar, buoy,
+	InstancedProps, gearStackHeight, Rand, lin, C, WOOD, rowboat, netRack, fishRack, fence, laundryLine, oar, buoy,
 	bench, ropeCoil, pathLight, lampPost, bucket, wreck,
 } from './Props.js';
 
@@ -59,6 +59,15 @@ const CURTAINS = [ lin( 0xe8d6b0 ), lin( 0xd98c7a ), lin( 0x9cc0d8 ), lin( 0xf0e
 
 const _lanternEuler = new Euler();
 
+// A piled item sits on the crate or pot below it, even when the stack is on sloping sand.
+function placeClutter(inst, item, ground, rand, stacks){
+ const [type,px,pz,yaw,stack]=item;
+ const base=stack&&stacks.get(type),x=base?base.x:px,z=base?base.z:pz;
+ const y=base?base.top:ground(x,z)-.02;
+ const tone=[rand.range(.82,1.08),rand.range(.84,1.02),rand.range(.8,.98)];
+ inst.add(type,x,y,z,yaw,tone);
+ if(type in gearStackHeight)stacks.set(type,{x,z,top:y+gearStackHeight[type]});
+}
 export class Village {
 
 	constructor( { scene, terrain, colliders } ) {
@@ -334,12 +343,12 @@ export class Village {
 		const X = PIER.x;
 		const cluster = ( items ) => {
 
-			for ( const [ type, x, z, ry, stack ] of items ) {
+			const stacks = new Map();
+			for ( const item of items ) {
+				const [ type, x, z, ry, stack ] = item;
 
 				const gy = g( x, z );
-				const y = gy + ( stack ? stack : 0 ) - 0.02;
-				const tone = [ rand.range( 0.82, 1.08 ), rand.range( 0.84, 1.02 ), rand.range( 0.8, 0.98 ) ];
-				this.inst.add( type, x, y, z, ry, tone );
+				placeClutter(this.inst,item,g,rand,stacks);
 				if ( ! stack ) {
 
 					if ( type === 'barrel' ) colliders.addCylinder( x, z, 0.32, gy, gy + 0.9, { tag: 'barrel' } );
@@ -449,10 +458,12 @@ export class Village {
 			[ 'barrel', 25.4, - 157.4, 0.5 ], [ 'barrel', 26.1, - 157.8, 1.5 ],
 			[ 'crate', 9.8, - 145.4, 0.2 ], [ 'crate', 91.6, - 128.5, 0.9 ],
 		];
-		for ( const [ type, x, z, ry, stack ] of clutter ) {
+		const stacks = new Map();
+		for ( const item of clutter ) {
+			const [ type, x, z, ry, stack ] = item;
 
 			const gy = g( x, z );
-			this.inst.add( type, x, gy + ( stack || 0 ) - 0.02, z, ry, [ rand.range( 0.82, 1.08 ), rand.range( 0.84, 1.02 ), rand.range( 0.8, 0.98 ) ] );
+			placeClutter(this.inst,item,g,rand,stacks);
 			if ( ! stack ) {
 
 				if ( type === 'barrel' ) colliders.addCylinder( x, z, 0.32, gy, gy + 0.9, { tag: 'barrel' } );
